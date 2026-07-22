@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ClipboardPaste, Copy, Download, FileUp, FileText, Plus } from "lucide-react";
+import { ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, RefreshCw, Import, FilePlus2 } from "lucide-react";
 import "./styles.css";
 
+// TODO: don't autofill anything besides character
+// TODO: something wonky with enter and delete? check new build first
 const TYPES = [
   {
     id: "character",
@@ -41,16 +43,7 @@ const STORAGE_KEY = "sketchy-script-editor-v1";
 const STORAGE_BACKUP_KEY = "sketchy-script-editor-v1-backup";
 const FAVICON_VERSION = "5";
 
-const initialLines = [
-  { id: crypto.randomUUID(), type: "scene-title", text: "INT. WRITER'S ROOM - NIGHT" },
-  {
-    id: crypto.randomUUID(),
-    type: "scene-description",
-    text: "A blank page glows on an old laptop. Coffee cools beside it.",
-  },
-  { id: crypto.randomUUID(), type: "character", text: "TONI" },
-  { id: crypto.randomUUID(), type: "dialogue", text: "Okay. Let's make this feel like a real script." },
-];
+const initialLines = [];
 
 const sceneHeadingPattern =
   /^(INT|EXT|INT\.\/EXT|EXT\.\/INT|I\/E|EST|INT-EXT|EXT-INT)\.?\s+/i;
@@ -262,16 +255,20 @@ async function extractPdfText(file) {
 
 function App() {
   const [title, setTitle] = useState("Untitled Screenplay");
+  const [author, setAuthor] = useState("");
   const [lines, setLines] = useState(initialLines);
-  const [activeId, setActiveId] = useState(initialLines[0].id);
+  const [activeId, setActiveId] = useState(initialLines[0]?.id ?? null);
   const [importText, setImportText] = useState("");
   const [importMode, setImportMode] = useState("replace");
   const [importStatus, setImportStatus] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
   const [isImporting, setIsImporting] = useState(false);
   const [showNewScriptModal, setShowNewScriptModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [isStorageHydrated, setIsStorageHydrated] = useState(false);
   const [restoreStatus, setRestoreStatus] = useState("");
+  const [theme, setTheme] = useState("fun");
+  const [openLineTypeMenuId, setOpenLineTypeMenuId] = useState(null);
   const inputRefs = useRef({});
   const editorSelectionRef = useRef(null);
   const composingLineIdRef = useRef(null);
@@ -413,7 +410,7 @@ function App() {
   }
 
   const activeLine = useMemo(
-    () => lines.find((line) => line.id === activeId) ?? lines[0],
+    () => lines.find((line) => line.id === activeId) ?? lines[0] ?? null,
     [activeId, lines],
   );
   const pages = useMemo(() => paginateLines(lines), [lines]);
@@ -427,7 +424,7 @@ function App() {
     return [...names].sort();
   }, [lines]);
   const activeCharacterCompletion = useMemo(() => {
-    if (activeLine.type !== "character") return null;
+    if (!activeLine || activeLine.type !== "character") return null;
     const prefix = activeLine.text.trim().toUpperCase();
     if (!prefix) return null;
     const matches = characterNames.filter((name) => name.startsWith(prefix) && name !== prefix);
@@ -444,7 +441,7 @@ function App() {
   const [suffixLeft, setSuffixLeft] = useState(0);
 
   useEffect(() => {
-    if (!activeCharacterCompletion || activeLine.type !== "character") {
+    if (!activeLine || !activeCharacterCompletion || activeLine.type !== "character") {
       setSuffixLeft(0);
       return;
     }
@@ -490,7 +487,7 @@ function App() {
     setLines((current) => {
       const index = current.findIndex((line) => line.id === afterId);
       const currentLine = current[index] ?? current[current.length - 1];
-      const type = forcedType ?? TYPE_BY_ID[currentLine.type].next;
+      const type = forcedType ?? (currentLine ? TYPE_BY_ID[currentLine.type].next : "scene-description");
       const newLine = { id: crypto.randomUUID(), type, text: "" };
       const next = [...current];
       next.splice(index + 1, 0, newLine);
@@ -528,6 +525,29 @@ function App() {
     if (!prefix) return null;
     const matches = characterNames.filter((name) => name.startsWith(prefix) && name !== prefix);
     return matches.length === 1 ? matches[0] : null;
+  }
+
+  function focusNextScriptInput() {
+    const targetLine = activeLine ?? lines[0];
+    if (targetLine) {
+      setActiveId(targetLine.id);
+      const targetElement = inputRefs.current[targetLine.id];
+      if (targetElement) {
+        targetElement.focus({ preventScroll: true });
+        const value = targetElement.value ?? "";
+        const start = value.length;
+        targetElement.setSelectionRange(start, start);
+        return true;
+      }
+    }
+
+    if (lines.length > 0) {
+      addLine(lines[lines.length - 1].id);
+      return true;
+    }
+
+    addLine(null, "scene-title");
+    return true;
   }
 
   function handleParentheticalChange(event, line) {
@@ -672,8 +692,8 @@ function App() {
   }
 
   return (
-    <main className="app-shell">
-      <aside className="sidebar">
+    <main className={`app-shell theme-${theme}`}>
+      <aside className="sidebar" aria-label="Editor sidebar">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
             <FileText size={20} />
@@ -684,106 +704,58 @@ function App() {
           </div>
         </div>
 
-        <label className="field-label" htmlFor="script-title">
-          Title
-        </label>
-        <input
-          id="script-title"
-          className="title-input"
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-        />
+        <div className="sidebar-meta">
+          <div className="sidebar-actions">
+            <button
+              type="button"
+              className="new-script-button"
+              onClick={() => setShowNewScriptModal(true)}
+              aria-label="New script"
+              data-tooltip="New Script"
+            >
+              <Plus size={20} aria-hidden="true" />
+            </button>
 
-        <label className="field-label" htmlFor="line-type">
-          Current Line
-        </label>
-        <select
-          id="line-type"
-          className="type-select"
-          value={activeLine?.type ?? "scene-description"}
-          onChange={(event) => updateLine(activeLine.id, { type: event.target.value })}
-        >
-          {TYPES.map((type) => (
-            <option key={type.id} value={type.id}>
-              {type.label}
-            </option>
-          ))}
-        </select>
+            <button
+              type="button"
+              className="icon-action-button icon-action-button--download"
+              onClick={downloadPdf}
+              aria-label="download pdf"
+              data-tooltip="Download PDF"
+            >
+              <Download size={18} aria-hidden="true" />
+            </button>
 
-        <button className="primary-button" onClick={downloadPdf}>
-          <Download size={18} aria-hidden="true" />
-          Download PDF
-        </button>
+            <button
+              type="button"
+              className="icon-action-button icon-action-button--copy"
+              onClick={copyScriptToClipboard}
+              aria-label="copy script"
+              data-tooltip="Copy Script"
+            >
+              <Copy size={18} aria-hidden="true" />
+            </button>
 
-        <button className="secondary-button" onClick={copyScriptToClipboard}>
-          <Copy size={16} aria-hidden="true" />
-          Copy Script
-        </button>
-        {copyStatus && <div className="import-status">{copyStatus}</div>}
+            <button
+              type="button"
+              className="icon-action-button icon-action-button--import"
+              onClick={() => setShowImportModal(true)}
+              aria-label="import"
+              data-tooltip="Import"
+            >
+              <FilePlus2 size={18} aria-hidden="true" />
+            </button>
 
-        <button className="secondary-button" onClick={restoreBackupScript}>
-          Restore Backup
-        </button>
-        {restoreStatus && <div className="import-status">{restoreStatus}</div>}
-
-        <div className="import-panel">
-          <div className="panel-title">
-            <ClipboardPaste size={17} aria-hidden="true" />
-            Import Draft
+            <button
+              type="button"
+              className="icon-action-button icon-action-button--restore"
+              onClick={restoreBackupScript}
+              aria-label="restore backup"
+              data-tooltip="Restore Backup"
+            >
+              <RefreshCw size={18} aria-hidden="true" />
+            </button>
           </div>
-
-          <textarea
-            className="paste-box"
-            value={importText}
-            onChange={(event) => setImportText(event.target.value)}
-            placeholder="Paste script text here..."
-            aria-label="Paste script text"
-          />
-
-          <div className="import-options" aria-label="Import mode">
-            <label>
-              <input
-                type="radio"
-                name="import-mode"
-                value="replace"
-                checked={importMode === "replace"}
-                onChange={(event) => setImportMode(event.target.value)}
-              />
-              Replace
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="import-mode"
-                value="append"
-                checked={importMode === "append"}
-                onChange={(event) => setImportMode(event.target.value)}
-              />
-              Append
-            </label>
-          </div>
-
-          <button
-            className="secondary-button"
-            onClick={() => applyImportedText(importText, "pasted text")}
-            disabled={!importText.trim() || isImporting}
-          >
-            <ClipboardPaste size={16} aria-hidden="true" />
-            Parse Paste
-          </button>
-
-          <label className={`secondary-button file-button ${isImporting ? "is-disabled" : ""}`}>
-            <FileUp size={16} aria-hidden="true" />
-            Upload TXT/PDF
-            <input
-              type="file"
-              accept=".txt,.text,.md,.fountain,.pdf,text/plain,application/pdf"
-              onChange={handleFileUpload}
-              disabled={isImporting}
-            />
-          </label>
-
-          {importStatus && <div className="import-status">{importStatus}</div>}
         </div>
 
         <div className="note">
@@ -793,15 +765,119 @@ function App() {
       </aside>
 
       <section className="desk">
-        <button
-          type="button"
-          className="new-script-button"
-          onClick={() => setShowNewScriptModal(true)}
-          aria-label="New script"
-          title="New script"
-        >
-          <Plus size={20} aria-hidden="true" />
-        </button>
+
+        <div className="theme-toggle" role="radiogroup" aria-label="Theme selection">
+          <label className={`theme-option ${theme === "fun" ? "is-active" : ""}`}>
+            <input
+              type="radio"
+              name="theme"
+              value="fun"
+              checked={theme === "fun"}
+              onChange={() => setTheme("fun")}
+            />
+            <span>Fun</span>
+          </label>
+          <label className={`theme-option ${theme === "boring" ? "is-active" : ""}`}>
+            <input
+              type="radio"
+              name="theme"
+              value="boring"
+              checked={theme === "boring"}
+              onChange={() => setTheme("boring")}
+            />
+            <span>Focused</span>
+          </label>
+        </div>
+
+        {(copyStatus || restoreStatus) && (
+          <div className="desk-status-list" aria-live="polite">
+            {copyStatus ? <div className="desk-status">{copyStatus}</div> : null}
+            {restoreStatus ? <div className="desk-status">{restoreStatus}</div> : null}
+          </div>
+        )}
+
+        {showImportModal && (
+          <div className="modal-root" role="presentation">
+            <button
+              type="button"
+              className="modal-backdrop"
+              aria-label="Close dialog"
+              onClick={() => setShowImportModal(false)}
+            />
+            <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="import-title">
+              <h2 id="import-title" className="modal-title">
+                Import draft
+              </h2>
+              <p className="modal-copy">
+                Paste script text or upload a TXT or PDF file to add it to the current screenplay.
+              </p>
+
+              <div className="import-panel import-panel--modal">
+                <textarea
+                  className="paste-box"
+                  value={importText}
+                  onChange={(event) => setImportText(event.target.value)}
+                  placeholder="Paste script text here..."
+                  aria-label="Paste script text"
+                />
+
+                <div className="import-options" aria-label="Import mode">
+                  <label>
+                    <input
+                      type="radio"
+                      name="import-mode"
+                      value="replace"
+                      checked={importMode === "replace"}
+                      onChange={(event) => setImportMode(event.target.value)}
+                    />
+                    Replace
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name="import-mode"
+                      value="append"
+                      checked={importMode === "append"}
+                      onChange={(event) => setImportMode(event.target.value)}
+                    />
+                    Append
+                  </label>
+                </div>
+
+                <button
+                  className="secondary-button"
+                  onClick={() => {
+                    applyImportedText(importText, "pasted text");
+                    setShowImportModal(false);
+                  }}
+                  disabled={!importText.trim() || isImporting}
+                >
+                  <ClipboardPaste size={16} aria-hidden="true" />
+                  Parse Paste
+                </button>
+
+                <label className={`secondary-button file-button ${isImporting ? "is-disabled" : ""}`}>
+                  <FileUp size={16} aria-hidden="true" />
+                  Upload TXT/PDF
+                  <input
+                    type="file"
+                    accept=".txt,.text,.md,.fountain,.pdf,text/plain,application/pdf"
+                    onChange={handleFileUpload}
+                    disabled={isImporting}
+                  />
+                </label>
+
+                {importStatus && <div className="import-status">{importStatus}</div>}
+              </div>
+
+              <div className="modal-actions modal-actions--single">
+                <button type="button" className="modal-button modal-button-cancel" onClick={() => setShowImportModal(false)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {showNewScriptModal && (
           <div className="modal-root" role="presentation">
@@ -841,12 +917,44 @@ function App() {
               {pageIndex > 0 && <div className="page-number">{pageIndex + 1}.</div>}
 
               {pageIndex === 0 && (
-                <input
-                  className="screenplay-title"
-                  value={title}
-                  onChange={(event) => setTitle(event.target.value)}
-                  aria-label="Screenplay title"
-                />
+                <div className="screenplay-header">
+                  <input
+                    className="screenplay-title"
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        const authorInput = document.getElementById("script-author");
+                        authorInput?.focus();
+                        const prefixLength = 2;
+                        const start = prefixLength + (author?.length ?? 0);
+                        const end = start;
+                        authorInput?.setSelectionRange(start, end);
+                      }
+                    }}
+                    aria-label="Screenplay title"
+                  />
+                  <div className="author-input-wrap author-input-wrap--script">
+                    <input
+                      id="script-author"
+                      className="author-input"
+                      value={author ? `by ${author}` : "by "}
+                      onChange={(event) => {
+                        const rawValue = event.target.value;
+                        const nextValue = rawValue.startsWith("by ") ? rawValue.slice(3) : rawValue;
+                        setAuthor(nextValue);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          focusNextScriptInput();
+                        }
+                      }}
+                      aria-label="Author name"
+                    />
+                  </div>
+                </div>
               )}
 
               <div className="script-lines">
@@ -855,6 +963,60 @@ function App() {
                     className={`script-line ${line.type} ${line.id === activeId ? "is-active" : ""}`}
                     key={line.id}
                   >
+                    {line.id === activeId && (
+                      <div
+                        className="line-type-menu-wrap"
+                        onBlur={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) {
+                            setOpenLineTypeMenuId(null);
+                          }
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="line-type-toggle"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            setActiveId(line.id);
+                            setOpenLineTypeMenuId((current) => (current === line.id ? null : line.id));
+                          }}
+                          aria-label="Change line type"
+                          data-tooltip="Change Line Type"
+                        >
+                          <ChevronDown size={14} aria-hidden="true" />
+                        </button>
+
+                        {openLineTypeMenuId === line.id && (
+                          <div className="line-type-menu" role="menu">
+                            {TYPES.map((type) => (
+                              <button
+                                key={type.id}
+                                type="button"
+                                className={`line-type-menu-item ${line.type === type.id ? "is-active" : ""}`}
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  setOpenLineTypeMenuId(null);
+                                  setActiveId(line.id);
+                                  composingLineIdRef.current = line.id;
+                                  editorSelectionRef.current = {
+                                    id: line.id,
+                                    start: line.text.length,
+                                    end: line.text.length,
+                                  };
+                                  updateLine(line.id, { type: type.id });
+                                }}
+                                role="menuitem"
+                              >
+                                {type.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {line.type === "parenthetical" ? (
                       <textarea
                         ref={(element) => assignInputRef(line.id, element, true)}
