@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, RefreshCw, Import, FilePlus2 } from "lucide-react";
+import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, Redo2, RefreshCw, FilePlus2, Undo2 } from "lucide-react";
 import "./styles.css";
 
 // TODO: don't autofill anything besides character
@@ -48,8 +48,18 @@ const initialLines = [];
 const sceneHeadingPattern =
   /^(INT|EXT|INT\.\/EXT|EXT\.\/INT|I\/E|EST|INT-EXT|EXT-INT)\.?\s+/i;
 const transitionPattern = /^(CUT TO|FADE OUT|FADE IN|DISSOLVE TO|SMASH CUT TO|MATCH CUT TO):?$/i;
-const FIRST_PAGE_CAPACITY = 44;
-const PAGE_CAPACITY = 52;
+// Page geometry in CSS px (96 per inch). The on-screen pages and the printed
+// PDF share these numbers, so both lay out identically. Keep in sync with the
+// .sheet rules in styles.css.
+const PX_PER_INCH = 96;
+const PAGE_CONTENT_HEIGHT = 9 * PX_PER_INCH; // 11in page minus 1in top and bottom margins
+const LINE_HEIGHT = 16; // 12pt Courier: 6 lines per inch
+const BLOCK_GAP = LINE_HEIGHT; // one blank line between screenplay elements
+const HEADER_HEIGHT = LINE_HEIGHT * 5; // title, blank, author, two blanks
+const HISTORY_LIMIT = 200;
+const HISTORY_PAUSE_MS = 1000;
+const HISTORY_BURST_MS = 3000;
+const MODAL_COLORS = ["new", "download", "copy", "import", "restore"];
 
 function cleanStoredText(type, text) {
   if (type === "parenthetical") return text.replace(/[()]/g, "");
@@ -84,87 +94,22 @@ function displayText(line) {
   return cleaned;
 }
 
-function serializeScript(scriptTitle, scriptLines) {
-  const body = scriptLines.map((line) => displayText(line)).join("\n");
-  if (!scriptTitle.trim()) return body;
-  return `${scriptTitle.trim()}\n\n${body}`;
+// The exact text a line shows on the page (matches the editor's input value).
+function sheetText(line) {
+  if (line.type === "parenthetical") return parentheticalEditableText(line);
+  return editableText(line);
 }
 
-function estimateLineUnits(line) {
-  const textLength = Math.max(displayText(line).length, 1);
-  const width = line.type === "dialogue" ? 42 : line.type === "parenthetical" ? 34 : 60;
-  const wrappedRows = Math.max(1, Math.ceil(textLength / width));
-  const spacing = line.type === "dialogue" ? 1.45 : 1;
-  return wrappedRows + spacing;
+// Rough height used only until a line has been measured in the DOM.
+function estimateLineHeight(line) {
+  const charsPerRow = line.type === "dialogue" ? 40 : line.type === "parenthetical" ? 31 : 60;
+  const rows = Math.max(1, Math.ceil(sheetText(line).length / charsPerRow));
+  return rows * LINE_HEIGHT;
 }
 
-function paginateLines(linesToPaginate) {
-  const pages = [];
-  let currentPage = [];
-  let usedUnits = 0;
-  let capacity = FIRST_PAGE_CAPACITY;
-
-  function startNewPage() {
-    if (currentPage.length > 0) {
-      pages.push(currentPage);
-    }
-    currentPage = [];
-    usedUnits = 0;
-    capacity = PAGE_CAPACITY;
-  }
-
-  for (let index = 0; index < linesToPaginate.length; index += 1) {
-    const line = linesToPaginate[index];
-
-    if (line.type === "character") {
-      const block = [line];
-      let nextIndex = index + 1;
-      while (
-        nextIndex < linesToPaginate.length &&
-        (linesToPaginate[nextIndex].type === "parenthetical" ||
-          linesToPaginate[nextIndex].type === "dialogue")
-      ) {
-        block.push(linesToPaginate[nextIndex]);
-        nextIndex += 1;
-      }
-
-      const blockUnits = block.reduce((sum, blockLine) => sum + estimateLineUnits(blockLine), 0);
-      if (currentPage.length > 0 && usedUnits + blockUnits > capacity) {
-        startNewPage();
-      }
-
-      for (const blockLine of block) {
-        const blockLineUnits = estimateLineUnits(blockLine);
-        if (currentPage.length > 0 && usedUnits + blockLineUnits > capacity) {
-          startNewPage();
-        }
-        currentPage.push(blockLine);
-        usedUnits += blockLineUnits;
-      }
-
-      index = nextIndex - 1;
-      continue;
-    }
-
-    const lineUnits = estimateLineUnits(line);
-    if (currentPage.length > 0 && usedUnits + lineUnits > capacity) {
-      startNewPage();
-    }
-
-    currentPage.push(line);
-    usedUnits += lineUnits;
-  }
-
-  if (currentPage.length > 0) {
-    pages.push(currentPage);
-  }
-
-  return pages;
-}
-
-// Groups a character cue with the parentheticals/dialogue that follow it so the
-// print layout can keep each speech together across page breaks.
-function groupPrintBlocks(scriptLines) {
+// Groups a character cue with the parentheticals/dialogue that follow it so a
+// speech stays together across page breaks.
+function groupBlocks(scriptLines) {
   const blocks = [];
   for (const line of scriptLines) {
     const continuesSpeech = line.type === "parenthetical" || line.type === "dialogue";
@@ -178,30 +123,164 @@ function groupPrintBlocks(scriptLines) {
   return blocks;
 }
 
-// Static, print-only copy of the script. The on-screen editor uses textareas
-// whose pixel heights are sized for the screen width, which leaves gaps or
-// clips text when printed, so the PDF is rendered from plain text instead.
-function PrintScript({ title, author, lines }) {
-  const blocks = groupPrintBlocks(lines);
+// Splits lines into pages using measured line heights. Returns an array of
+// pages, each an array of { line, gapBefore }.
+function paginateLines(scriptLines, measuredHeights) {
+  const heightOf = (line) => measuredHeights[line.id] ?? estimateLineHeight(line);
+  const blocks = groupBlocks(scriptLines);
+  const pages = [];
+  let page = [];
+  let used = 0;
+  let capacity = PAGE_CONTENT_HEIGHT - HEADER_HEIGHT;
+
+  function startNewPage() {
+    pages.push(page);
+    page = [];
+    used = 0;
+    capacity = PAGE_CONTENT_HEIGHT;
+  }
+
+  function place(line, gapBefore) {
+    page.push({ line, gapBefore });
+    used += (gapBefore ? BLOCK_GAP : 0) + heightOf(line);
+  }
+
+  blocks.forEach((block, blockIndex) => {
+    let needed = block.lines.reduce((sum, line) => sum + heightOf(line), 0);
+
+    // Keep a scene heading with the start of whatever follows it.
+    const nextBlock = blocks[blockIndex + 1];
+    if (block.type === "scene-title" && nextBlock) {
+      needed += BLOCK_GAP + nextBlock.lines.slice(0, 2).reduce((sum, line) => sum + heightOf(line), 0);
+    }
+
+    const gap = page.length > 0 ? BLOCK_GAP : 0;
+    if (page.length > 0 && used + gap + needed > capacity && needed <= PAGE_CONTENT_HEIGHT) {
+      startNewPage();
+    }
+
+    // Normally the whole block fits now; a block longer than a page splits by line.
+    block.lines.forEach((line, lineIndex) => {
+      const lineGap = lineIndex === 0 && page.length > 0 ? BLOCK_GAP : 0;
+      if (page.length > 0 && used + lineGap + heightOf(line) > capacity) {
+        startNewPage();
+        place(line, false);
+      } else {
+        place(line, lineGap > 0);
+      }
+    });
+  });
+
+  if (page.length > 0 || pages.length === 0) pages.push(page);
+  return pages;
+}
+
+function sheetLineClass(line, gapBefore) {
+  return `sheet-line sheet-line--${line.type}${gapBefore ? " has-gap" : ""}`;
+}
+
+// Static, print-only copy of the on-screen pages. The editor's inputs don't
+// print reliably, so the PDF is rendered from plain text using the exact same
+// pagination and page geometry as the screen.
+function PrintScript({ title, author, pages }) {
   return (
     <div className="print-script" aria-hidden="true">
-      {(title.trim() || author.trim()) && (
-        <header className="print-header">
-          {title.trim() && <div className="print-title">{title.trim()}</div>}
-          {author.trim() && <div className="print-author">by {author.trim()}</div>}
-        </header>
-      )}
-      {blocks.map((block) => (
-        <div className={`print-block print-block--${block.type}`} key={block.lines[0].id}>
-          {block.lines.map((line) => (
-            <div className={`print-line print-line--${line.type}`} key={line.id}>
-              {displayText(line) || " "}
+      {pages.map((pageLines, pageIndex) => (
+        <div className="sheet print-sheet" key={`print-page-${pageIndex}`}>
+          {pageIndex > 0 && <div className="sheet-number">{pageIndex + 1}.</div>}
+          {pageIndex === 0 && (
+            <div className="sheet-header">
+              <div className="sheet-title">{title || " "}</div>
+              <div className="sheet-author">{author.trim() ? `by ${author.trim()}` : " "}</div>
+            </div>
+          )}
+          {pageLines.map(({ line, gapBefore }) => (
+            <div className={sheetLineClass(line, gapBefore)} key={line.id}>
+              {sheetText(line) || " "}
             </div>
           ))}
         </div>
       ))}
     </div>
   );
+}
+
+// Hidden copy of every line at page width, used to measure real line heights.
+function LineMeasurer({ lines, measureRef }) {
+  return (
+    <div className="line-measurer" ref={measureRef} aria-hidden="true">
+      {lines.map((line) => (
+        <div className={sheetLineClass(line, false)} data-line-id={line.id} key={line.id}>
+          {sheetText(line) || " "}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]);
+}
+
+// Plain-text copy in Fountain style: one element per line, a blank line
+// between elements, none inside a speech. Pastes cleanly and re-imports.
+function scriptToPlainText(scriptTitle, scriptAuthor, scriptLines) {
+  const header = [scriptTitle.trim(), scriptAuthor.trim() ? `by ${scriptAuthor.trim()}` : ""].filter(Boolean);
+  const body = groupBlocks(scriptLines).map((block) => block.lines.map(displayText).join("\n"));
+  return [header.join("\n"), ...body].filter(Boolean).join("\n\n");
+}
+
+// Rich-text copy for word processors and docs: screenplay indents and spacing.
+function scriptToHtml(scriptTitle, scriptAuthor, scriptLines) {
+  const font = "font-family:'Courier Prime','Courier New',Courier,monospace;font-size:12pt;line-height:1;";
+  const typeStyle = {
+    "scene-title": "",
+    "scene-description": "",
+    character: "text-align:center;",
+    parenthetical: "margin-left:1.44in;margin-right:1.44in;",
+    dialogue: "margin-left:1in;margin-right:1in;",
+  };
+  const paragraph = (text, style) => `<p style="margin:0;${font}${style}">${escapeHtml(text) || "&nbsp;"}</p>`;
+  const parts = [];
+  if (scriptTitle.trim()) parts.push(paragraph(scriptTitle.trim(), "text-align:center;font-weight:bold;"));
+  if (scriptAuthor.trim()) parts.push(paragraph(`by ${scriptAuthor.trim()}`, "text-align:center;margin-top:12pt;"));
+  groupBlocks(scriptLines).forEach((block) => {
+    block.lines.forEach((line, lineIndex) => {
+      const gap = lineIndex === 0 && parts.length > 0 ? "margin-top:12pt;" : "";
+      parts.push(paragraph(displayText(line), `${typeStyle[line.type] ?? ""}${gap}`));
+    });
+  });
+  return `<div>${parts.join("")}</div>`;
+}
+
+// Which visual row the caret is on in a wrapping textarea, and how many rows it has.
+function caretRowInfo(element) {
+  if (element.tagName !== "TEXTAREA") return { row: 0, rows: 1 };
+  const style = getComputedStyle(element);
+  const mirror = document.createElement("div");
+  for (const prop of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textTransform"]) {
+    mirror.style[prop] = style[prop];
+  }
+  Object.assign(mirror.style, {
+    position: "absolute",
+    visibility: "hidden",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "break-word",
+    width: `${element.clientWidth}px`,
+    left: "-10000px",
+    top: "0",
+  });
+  const caret = element.selectionStart;
+  mirror.textContent = element.value.slice(0, caret);
+  const marker = document.createElement("span");
+  marker.textContent = element.value.slice(caret) || ".";
+  mirror.append(marker);
+  document.body.append(mirror);
+  const lineHeight = parseFloat(style.lineHeight) || LINE_HEIGHT;
+  const row = Math.round(marker.offsetTop / lineHeight);
+  const rows = Math.max(1, Math.round(mirror.scrollHeight / lineHeight));
+  mirror.remove();
+  return { row, rows };
 }
 
 function looksUppercase(text) {
@@ -302,18 +381,39 @@ function App() {
   const [activeId, setActiveId] = useState(initialLines[0]?.id ?? null);
   const [importText, setImportText] = useState("");
   const [importMode, setImportMode] = useState("replace");
-  const [importStatus, setImportStatus] = useState("");
-  const [copyStatus, setCopyStatus] = useState("");
+  const [status, setStatus] = useState("");
   const [isImporting, setIsImporting] = useState(false);
-  const [showNewScriptModal, setShowNewScriptModal] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
+  // Which modal is open: null | "new-script" | "import-choice" | "import-paste".
+  const [modal, setModal] = useState(null);
+  // Each modal that opens takes the next theme button color, in sidebar order.
+  const [modalColorIndex, setModalColorIndex] = useState(-1);
   const [isStorageHydrated, setIsStorageHydrated] = useState(false);
-  const [restoreStatus, setRestoreStatus] = useState("");
   const [theme, setTheme] = useState("fun");
   const [openLineTypeMenuId, setOpenLineTypeMenuId] = useState(null);
+  const [lineHeights, setLineHeights] = useState({});
+  const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const inputRefs = useRef({});
   const editorSelectionRef = useRef(null);
   const composingLineIdRef = useRef(null);
+  const measureRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const statusTimerRef = useRef(null);
+  const historyRef = useRef({ past: [], future: [], current: null, lastChange: 0, burstStart: 0, applying: false });
+
+  function flashStatus(message) {
+    setStatus(message);
+    clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = setTimeout(() => setStatus(""), 4000);
+  }
+
+  function openModal(name) {
+    setModalColorIndex((index) => index + 1);
+    setModal(name);
+  }
+
+  function closeModal() {
+    setModal(null);
+  }
 
   function captureEditorSelection(lineId, target) {
     composingLineIdRef.current = lineId;
@@ -350,8 +450,10 @@ function App() {
     if (!element) return;
 
     if (resize) {
+      // Snap to whole lines so the editor matches the measured page layout.
       element.style.height = "0px";
-      element.style.height = `${element.scrollHeight}px`;
+      const rows = Math.max(1, Math.round(element.scrollHeight / LINE_HEIGHT));
+      element.style.height = `${rows * LINE_HEIGHT}px`;
     }
 
     if (composingLineIdRef.current === lineId) {
@@ -401,6 +503,7 @@ function App() {
       try {
         const parsed = JSON.parse(saved);
         if (parsed.title) setTitle(parsed.title);
+        if (typeof parsed.author === "string") setAuthor(parsed.author);
         if (Array.isArray(parsed.lines) && parsed.lines.length) {
           setLines(parsed.lines);
           setActiveId(parsed.lines[0].id);
@@ -415,39 +518,40 @@ function App() {
   useEffect(() => {
     if (!isStorageHydrated) return;
 
-    const payload = JSON.stringify({ title, lines });
+    const payload = JSON.stringify({ title, author, lines });
     const existing = localStorage.getItem(STORAGE_KEY);
     if (existing && existing !== payload) {
       localStorage.setItem(STORAGE_BACKUP_KEY, existing);
     }
     localStorage.setItem(STORAGE_KEY, payload);
-  }, [title, lines, isStorageHydrated]);
+  }, [title, author, lines, isStorageHydrated]);
 
   function applyStoredScript(raw, label) {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed.lines) || !parsed.lines.length) {
-      setRestoreStatus(`No lines found in ${label}.`);
+      flashStatus(`No lines found in ${label}.`);
       return false;
     }
 
     setTitle(parsed.title ?? "Untitled Screenplay");
+    setAuthor(parsed.author ?? "");
     setLines(parsed.lines);
     setActiveId(parsed.lines[0].id);
-    setRestoreStatus(`Restored script from ${label}.`);
+    flashStatus(`Restored script from ${label}.`);
     return true;
   }
 
   function restoreBackupScript() {
     const backup = localStorage.getItem(STORAGE_BACKUP_KEY);
     if (!backup) {
-      setRestoreStatus("No backup found in this browser.");
+      flashStatus("No backup found in this browser.");
       return;
     }
 
     try {
       applyStoredScript(backup, "backup");
     } catch {
-      setRestoreStatus("Backup data is corrupted.");
+      flashStatus("Backup data is corrupted.");
     }
   }
 
@@ -455,7 +559,122 @@ function App() {
     () => lines.find((line) => line.id === activeId) ?? lines[0] ?? null,
     [activeId, lines],
   );
-  const pages = useMemo(() => paginateLines(lines), [lines]);
+  const pages = useMemo(() => paginateLines(lines, lineHeights), [lines, lineHeights]);
+
+  // Measure each line at page width before paint, then paginate with real heights.
+  function measureLineHeights() {
+    const container = measureRef.current;
+    if (!container) return;
+    const next = {};
+    for (const element of container.children) {
+      next[element.dataset.lineId] = element.offsetHeight;
+    }
+    setLineHeights((current) => {
+      const currentKeys = Object.keys(current);
+      const changed =
+        currentKeys.length !== Object.keys(next).length || currentKeys.some((id) => current[id] !== next[id]);
+      return changed ? next : current;
+    });
+  }
+
+  useLayoutEffect(measureLineHeights, [lines]);
+
+  useEffect(() => {
+    document.fonts?.ready.then(measureLineHeights);
+  }, []);
+
+  // Undo history: snapshots of { title, author, lines }. Quick runs of typing
+  // collapse into one step; adding or removing a line is always its own step.
+  useEffect(() => {
+    if (!isStorageHydrated) return;
+    const history = historyRef.current;
+    const snapshot = { title, author, lines };
+
+    if (history.applying || !history.current) {
+      history.applying = false;
+      history.current = snapshot;
+      return;
+    }
+
+    const now = Date.now();
+    const structural = lines.length !== history.current.lines.length;
+    const startsNewStep =
+      structural || now - history.lastChange > HISTORY_PAUSE_MS || now - history.burstStart > HISTORY_BURST_MS;
+
+    if (startsNewStep) {
+      history.past.push(history.current);
+      if (history.past.length > HISTORY_LIMIT) history.past.shift();
+      history.burstStart = now;
+    }
+    history.current = snapshot;
+    history.future = [];
+    // Typing right after adding/removing a line starts its own undo step.
+    history.lastChange = structural ? 0 : now;
+    setHistoryState({ canUndo: history.past.length > 0, canRedo: false });
+    // activeId is stored for focus only; it doesn't create history steps.
+  }, [title, author, lines, isStorageHydrated]);
+
+  // The first line that differs between two snapshots: where the caret goes.
+  function changedLine(fromLines, toLines) {
+    const index = toLines.findIndex((line, lineIndex) => line !== fromLines[lineIndex]);
+    if (index === -1) return toLines[Math.min(fromLines.length, toLines.length) - 1] ?? null;
+    // A line went away: return to the line above where it was.
+    if (toLines.length < fromLines.length && index > 0) return toLines[index - 1];
+    return toLines[index];
+  }
+
+  function applySnapshot(snapshot) {
+    const history = historyRef.current;
+    const focusLine = changedLine(history.current.lines, snapshot.lines);
+    history.applying = true;
+    history.current = snapshot;
+    history.lastChange = 0;
+    setTitle(snapshot.title);
+    setAuthor(snapshot.author);
+    setLines(snapshot.lines);
+    if (focusLine) {
+      composingLineIdRef.current = focusLine.id;
+      editorSelectionRef.current = { id: focusLine.id, start: sheetText(focusLine).length, end: sheetText(focusLine).length };
+      setActiveId(focusLine.id);
+    }
+    setHistoryState({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
+  }
+
+  function undo() {
+    const history = historyRef.current;
+    if (!history.past.length) return;
+    history.future.push(history.current);
+    applySnapshot(history.past.pop());
+  }
+
+  function redo() {
+    const history = historyRef.current;
+    if (!history.future.length) return;
+    history.past.push(history.current);
+    applySnapshot(history.future.pop());
+  }
+
+  const undoRedoRef = useRef({ undo, redo });
+  undoRedoRef.current = { undo, redo };
+
+  // Cmd/Ctrl+Z undoes and Cmd/Ctrl+Shift+Z or Ctrl+Y redoes across the whole
+  // script. Inside an open modal the text box keeps its own native undo.
+  useEffect(() => {
+    function handleShortcut(event) {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (event.target.closest?.(".modal-root")) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undoRedoRef.current.undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        undoRedoRef.current.redo();
+      }
+    }
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
   const characterNames = useMemo(() => {
     const names = new Set();
     for (const line of lines) {
@@ -648,15 +867,44 @@ function App() {
     localStorage.removeItem(STORAGE_KEY);
     const blankLines = createBlankLines();
     setTitle("Untitled Screenplay");
+    setAuthor("");
     setLines(blankLines);
     setActiveId(blankLines[0].id);
     setImportText("");
-    setImportStatus("");
-    setCopyStatus("");
-    setShowNewScriptModal(false);
+    setStatus("");
+    closeModal();
+  }
+
+  // Up/Down on the first/last visual row of a line moves to the previous/next
+  // line, like moving between lines in a text editor.
+  function moveToAdjacentLine(event, line) {
+    const isUp = event.key === "ArrowUp";
+    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
+    const element = event.target;
+    if (element.selectionStart !== element.selectionEnd) return false;
+
+    const { row, rows } = caretRowInfo(element);
+    if (isUp ? row > 0 : row < rows - 1) return false;
+
+    const index = lines.findIndex((candidate) => candidate.id === line.id);
+    const target = lines[index + (isUp ? -1 : 1)];
+    if (!target) return false;
+
+    event.preventDefault();
+    const targetText = sheetText(target);
+    const wrapped = target.type === "parenthetical" ? 1 : 0;
+    const caret = isUp ? targetText.length - wrapped : wrapped;
+    composingLineIdRef.current = target.id;
+    editorSelectionRef.current = { id: target.id, start: caret, end: caret };
+    setOpenLineTypeMenuId(null);
+    setActiveId(target.id);
+    return true;
   }
 
   function handleKeyDown(event, line) {
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && moveToAdjacentLine(event, line)) {
+      return;
+    }
     if (event.key === "Tab") {
       event.preventDefault();
       if (line.type === "character") {
@@ -685,33 +933,52 @@ function App() {
   }
 
   function downloadPdf() {
+    setOpenLineTypeMenuId(null);
     document.title = `${title || "screenplay"}.pdf`;
     window.print();
     document.title = "Script Editor";
   }
 
+  // Copies rich text (screenplay layout for docs and word processors) plus a
+  // plain-text version with one element per line for everything else.
   async function copyScriptToClipboard() {
-    const text = serializeScript(title, lines);
+    const text = scriptToPlainText(title, author, lines);
+    const html = scriptToHtml(title, author, lines);
 
     try {
-      await navigator.clipboard.writeText(text);
-      setCopyStatus("Copied script to clipboard.");
+      if (window.ClipboardItem && navigator.clipboard.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/html": new Blob([html], { type: "text/html" }),
+            "text/plain": new Blob([text], { type: "text/plain" }),
+          }),
+        ]);
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+      flashStatus("Copied script to clipboard.");
     } catch {
-      setCopyStatus("Could not copy to clipboard.");
+      flashStatus("Could not copy to clipboard.");
     }
   }
 
   function applyImportedText(rawText, label = "text") {
     const parsed = parseScriptText(rawText);
     if (!parsed.length) {
-      setImportStatus(`No editable text found in that ${label}.`);
-      return;
+      flashStatus(`No editable text found in that ${label}.`);
+      return false;
     }
 
     setLines((current) => (importMode === "append" ? [...current, ...parsed] : parsed));
     setActiveId(parsed[0].id);
     setImportText("");
-    setImportStatus(`Imported ${parsed.length} editable lines from ${label}.`);
+    flashStatus(`Imported ${parsed.length} lines from ${label}.`);
+    return true;
+  }
+
+  function chooseFileToUpload() {
+    closeModal();
+    fileInputRef.current?.click();
   }
 
   async function handleFileUpload(event) {
@@ -719,18 +986,33 @@ function App() {
     if (!file) return;
 
     setIsImporting(true);
-    setImportStatus(`Reading ${file.name}...`);
+    flashStatus(`Reading ${file.name}...`);
 
     try {
       const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
       const rawText = isPdf ? await extractPdfText(file) : await file.text();
       applyImportedText(rawText, file.name);
     } catch (error) {
-      setImportStatus(`Could not import ${file.name}. ${error.message}`);
+      flashStatus(`Could not import ${file.name}. ${error.message}`);
     } finally {
       setIsImporting(false);
       event.target.value = "";
     }
+  }
+
+  const modalStyle = {
+    background: `var(--button-${MODAL_COLORS[((modalColorIndex % MODAL_COLORS.length) + MODAL_COLORS.length) % MODAL_COLORS.length]}-bg)`,
+  };
+
+  function renderModal(labelId, children) {
+    return (
+      <div className="modal-root" role="presentation">
+        <button type="button" className="modal-backdrop" aria-label="Close dialog" onClick={closeModal} />
+        <div className="modal-card" style={modalStyle} role="dialog" aria-modal="true" aria-labelledby={labelId}>
+          {children}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -751,7 +1033,7 @@ function App() {
             <button
               type="button"
               className="new-script-button"
-              onClick={() => setShowNewScriptModal(true)}
+              onClick={() => openModal("new-script")}
               aria-label="New script"
               data-tooltip="New Script"
             >
@@ -781,9 +1063,9 @@ function App() {
             <button
               type="button"
               className="icon-action-button icon-action-button--import"
-              onClick={() => setShowImportModal(true)}
-              aria-label="import"
-              data-tooltip="Import"
+              onClick={() => openModal("import-choice")}
+              aria-label="upload script"
+              data-tooltip="Upload Script"
             >
               <FilePlus2 size={18} aria-hidden="true" />
             </button>
@@ -806,7 +1088,29 @@ function App() {
         </div>
       </aside>
 
-      <section className="desk">
+      <div className="top-bar">
+        <button
+          type="button"
+          className="icon-action-button icon-action-button--undo"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={undo}
+          disabled={!historyState.canUndo}
+          aria-label="undo"
+          data-tooltip="Undo"
+        >
+          <Undo2 size={18} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="icon-action-button icon-action-button--redo"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={redo}
+          disabled={!historyState.canRedo}
+          aria-label="redo"
+          data-tooltip="Redo"
+        >
+          <Redo2 size={18} aria-hidden="true" />
+        </button>
 
         <div className="theme-toggle" role="radiogroup" aria-label="Theme selection">
           <label className={`theme-option ${theme === "fun" ? "is-active" : ""}`}>
@@ -830,106 +1134,116 @@ function App() {
             <span>Focused</span>
           </label>
         </div>
+      </div>
 
-        {(copyStatus || restoreStatus) && (
-          <div className="desk-status-list" aria-live="polite">
-            {copyStatus ? <div className="desk-status">{copyStatus}</div> : null}
-            {restoreStatus ? <div className="desk-status">{restoreStatus}</div> : null}
-          </div>
-        )}
+      {status && (
+        <div className="desk-status-list" aria-live="polite">
+          <div className="desk-status">{status}</div>
+        </div>
+      )}
 
-        {showImportModal && (
-          <div className="modal-root" role="presentation">
-            <button
-              type="button"
-              className="modal-backdrop"
-              aria-label="Close dialog"
-              onClick={() => setShowImportModal(false)}
-            />
-            <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="import-title">
-              <h2 id="import-title" className="modal-title">
-                Import draft
+      <input
+        ref={fileInputRef}
+        className="hidden-file-input"
+        type="file"
+        accept=".txt,.text,.md,.fountain,.pdf,text/plain,application/pdf"
+        onChange={handleFileUpload}
+        disabled={isImporting}
+        tabIndex={-1}
+        aria-hidden="true"
+      />
+
+      <section className="desk">
+        {modal === "import-choice" &&
+          renderModal(
+            "import-choice-title",
+            <>
+              <h2 id="import-choice-title" className="modal-title">
+                Upload a script
               </h2>
-              <p className="modal-copy">
-                Paste script text or upload a TXT or PDF file to add it to the current screenplay.
-              </p>
+              <p className="modal-copy">Paste script text, or upload a TXT or PDF file.</p>
 
-              <div className="import-panel import-panel--modal">
-                <textarea
-                  className="paste-box"
-                  value={importText}
-                  onChange={(event) => setImportText(event.target.value)}
-                  placeholder="Paste script text here..."
-                  aria-label="Paste script text"
-                />
-
-                <div className="import-options" aria-label="Import mode">
-                  <label>
-                    <input
-                      type="radio"
-                      name="import-mode"
-                      value="replace"
-                      checked={importMode === "replace"}
-                      onChange={(event) => setImportMode(event.target.value)}
-                    />
-                    Replace
-                  </label>
-                  <label>
-                    <input
-                      type="radio"
-                      name="import-mode"
-                      value="append"
-                      checked={importMode === "append"}
-                      onChange={(event) => setImportMode(event.target.value)}
-                    />
-                    Append
-                  </label>
-                </div>
-
-                <button
-                  className="secondary-button"
-                  onClick={() => {
-                    applyImportedText(importText, "pasted text");
-                    setShowImportModal(false);
-                  }}
-                  disabled={!importText.trim() || isImporting}
-                >
-                  <ClipboardPaste size={16} aria-hidden="true" />
-                  Parse Paste
-                </button>
-
-                <label className={`secondary-button file-button ${isImporting ? "is-disabled" : ""}`}>
-                  <FileUp size={16} aria-hidden="true" />
-                  Upload TXT/PDF
+              <div className="import-options" aria-label="Import mode">
+                <label>
                   <input
-                    type="file"
-                    accept=".txt,.text,.md,.fountain,.pdf,text/plain,application/pdf"
-                    onChange={handleFileUpload}
-                    disabled={isImporting}
+                    type="radio"
+                    name="import-mode"
+                    value="replace"
+                    checked={importMode === "replace"}
+                    onChange={(event) => setImportMode(event.target.value)}
                   />
+                  Replace current script
                 </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="import-mode"
+                    value="append"
+                    checked={importMode === "append"}
+                    onChange={(event) => setImportMode(event.target.value)}
+                  />
+                  Add to the end
+                </label>
+              </div>
 
-                {importStatus && <div className="import-status">{importStatus}</div>}
+              <div className="modal-choice-grid">
+                <button type="button" className="modal-choice" onClick={() => openModal("import-paste")}>
+                  <ClipboardPaste size={22} aria-hidden="true" />
+                  Paste text
+                </button>
+                <button type="button" className="modal-choice" onClick={chooseFileToUpload} disabled={isImporting}>
+                  <FileUp size={22} aria-hidden="true" />
+                  Upload a file
+                </button>
               </div>
 
               <div className="modal-actions modal-actions--single">
-                <button type="button" className="modal-button modal-button-cancel" onClick={() => setShowImportModal(false)}>
-                  Close
+                <button type="button" className="modal-button" onClick={closeModal}>
+                  Cancel
                 </button>
               </div>
-            </div>
-          </div>
-        )}
+            </>,
+          )}
 
-        {showNewScriptModal && (
-          <div className="modal-root" role="presentation">
-            <button
-              type="button"
-              className="modal-backdrop"
-              aria-label="Close dialog"
-              onClick={() => setShowNewScriptModal(false)}
-            />
-            <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="new-script-title">
+        {modal === "import-paste" &&
+          renderModal(
+            "import-paste-title",
+            <>
+              <h2 id="import-paste-title" className="modal-title">
+                Paste script text
+              </h2>
+              <textarea
+                className="paste-box"
+                value={importText}
+                onChange={(event) => setImportText(event.target.value)}
+                placeholder="Paste script text here..."
+                aria-label="Paste script text"
+                autoFocus
+              />
+              <div className="modal-actions">
+                <button type="button" className="modal-button" onClick={() => openModal("import-choice")}>
+                  <ArrowLeft size={16} aria-hidden="true" />
+                  Back
+                </button>
+                <button
+                  type="button"
+                  className="modal-button modal-button-primary"
+                  onClick={() => {
+                    if (applyImportedText(importText, "pasted text")) closeModal();
+                  }}
+                  disabled={!importText.trim()}
+                >
+                  <ClipboardPaste size={16} aria-hidden="true" />
+                  Parse and Paste
+                </button>
+              </div>
+            </>,
+          )}
+
+        {modal === "new-script" &&
+          renderModal(
+            "new-script-title",
+            <>
               <h2 id="new-script-title" className="modal-title">
                 Start a new script?
               </h2>
@@ -938,71 +1252,67 @@ function App() {
                 if you want to keep it.
               </p>
               <div className="modal-actions">
-                <button type="button" className="modal-button modal-button-danger" onClick={startNewScript}>
+                <button type="button" className="modal-button modal-button-primary" onClick={startNewScript}>
                   Delete and Start New Script
                 </button>
-                <button
-                  type="button"
-                  className="modal-button modal-button-cancel"
-                  onClick={() => setShowNewScriptModal(false)}
-                >
+                <button type="button" className="modal-button" onClick={closeModal}>
                   Cancel
                 </button>
               </div>
-            </div>
-          </div>
-        )}
+            </>,
+          )}
+
+        <LineMeasurer lines={lines} measureRef={measureRef} />
 
         <div className="page-stack" aria-label="Screenplay pages">
           {pages.map((pageLines, pageIndex) => (
-            <div className="page" key={`page-${pageIndex}`} aria-label={`Screenplay page ${pageIndex + 1}`}>
-              {pageIndex > 0 && <div className="page-number">{pageIndex + 1}.</div>}
+            <div className="sheet page" key={`page-${pageIndex}`} aria-label={`Screenplay page ${pageIndex + 1}`}>
+              {pageIndex > 0 && <div className="sheet-number">{pageIndex + 1}.</div>}
 
               {pageIndex === 0 && (
-                <div className="screenplay-header">
+                <div className="sheet-header screenplay-header">
                   <input
                     className="screenplay-title"
                     value={title}
                     onChange={(event) => setTitle(event.target.value)}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") {
+                      if (event.key === "Enter" || event.key === "ArrowDown") {
                         event.preventDefault();
                         const authorInput = document.getElementById("script-author");
                         authorInput?.focus();
-                        const prefixLength = 2;
-                        const start = prefixLength + (author?.length ?? 0);
-                        const end = start;
-                        authorInput?.setSelectionRange(start, end);
+                        const start = 3 + (author?.length ?? 0);
+                        authorInput?.setSelectionRange(start, start);
                       }
                     }}
                     aria-label="Screenplay title"
                   />
-                  <div className="author-input-wrap author-input-wrap--script">
-                    <input
-                      id="script-author"
-                      className="author-input"
-                      value={author ? `by ${author}` : "by "}
-                      onChange={(event) => {
-                        const rawValue = event.target.value;
-                        const nextValue = rawValue.startsWith("by ") ? rawValue.slice(3) : rawValue;
-                        setAuthor(nextValue);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          focusNextScriptInput();
-                        }
-                      }}
-                      aria-label="Author name"
-                    />
-                  </div>
+                  <input
+                    id="script-author"
+                    className="author-input"
+                    value={author ? `by ${author}` : "by "}
+                    onChange={(event) => {
+                      const rawValue = event.target.value;
+                      const nextValue = rawValue.startsWith("by ") ? rawValue.slice(3) : rawValue;
+                      setAuthor(nextValue);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === "ArrowDown") {
+                        event.preventDefault();
+                        focusNextScriptInput();
+                      } else if (event.key === "ArrowUp") {
+                        event.preventDefault();
+                        document.querySelector(".screenplay-title")?.focus();
+                      }
+                    }}
+                    aria-label="Author name"
+                  />
                 </div>
               )}
 
               <div className="script-lines">
-                {pageLines.map((line) => (
+                {pageLines.map(({ line, gapBefore }) => (
                   <div
-                    className={`script-line ${line.type} ${line.id === activeId ? "is-active" : ""}`}
+                    className={`script-line ${line.type} ${gapBefore ? "has-gap" : ""} ${line.id === activeId ? "is-active" : ""}`}
                     key={line.id}
                   >
                     {line.id === activeId && (
@@ -1126,7 +1436,7 @@ function App() {
         </div>
       </section>
 
-      <PrintScript title={title} author={author} lines={lines} />
+      <PrintScript title={title} author={author} pages={pages} />
     </main>
   );
 }

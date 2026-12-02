@@ -21,6 +21,8 @@
   --button-restore-bg: #76d7cf;
   --button-import-bg: #c6a2ff;
   --button-new-bg: #8ce7c5;
+  --button-undo-bg: #ffb7d1;
+  --button-redo-bg: #f8df62;
   --sidebar-bg: radial-gradient(circle at 22px 24px, rgba(255, 255, 255, 0.65) 0 4px, transparent 5px), linear-gradient(145deg, #ffb7d1 0%, #f8df62 48%, #76d7cf 100%);
   --desk-bg: #bfece7;
   --page-bg: #fffdf7;
@@ -38,6 +40,8 @@
   --button-restore-bg: #76d7cf;
   --button-import-bg: #c6a2ff;
   --button-new-bg: #8ce7c5;
+  --button-undo-bg: #ffb7d1;
+  --button-redo-bg: #f8df62;
 }
 
 .app-shell.theme-boring {
@@ -56,6 +60,8 @@
   --button-restore-bg: #d8d2c6;
   --button-import-bg: #b8b2a8;
   --button-new-bg: #7a7670;
+  --button-undo-bg: #d8d2c6;
+  --button-redo-bg: #c8c1b4;
   --sidebar-bg: linear-gradient(145deg, #b8b2a8 0%, #8d867d 100%);
   --desk-bg: linear-gradient(145deg, #d4cfc4 0%, #b7b0a5 100%);
   --page-bg: #fcfaf7;
@@ -183,7 +189,9 @@ textarea {
 }
 
 .paste-box {
-  min-height: 118px;
+  display: block;
+  min-height: 220px;
+  margin-bottom: 16px;
   padding-block: 10px;
   resize: vertical;
   line-height: 1.35;
@@ -316,44 +324,6 @@ textarea {
   gap: 14px;
 }
 
-.author-input-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 8px;
-  color: #251d2b;
-  background: rgba(255, 249, 241, 0.9);
-  border: 2px solid #251d2b;
-  border-radius: 8px;
-  box-shadow: 2px 2px 0 rgba(37, 29, 43, 0.2);
-}
-
-.author-input-wrap--script {
-  margin: 0 auto 0.28in;
-  width: min(55%, 3.2in);
-  justify-content: center;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 0;
-}
-
-.author-input {
-  width: 100%;
-  min-width: 0;
-  color: #251d2b;
-  background: transparent;
-  border: 0;
-  outline: 0;
-  text-align: center;
-  font-size: 0.84rem;
-  font-weight: 700;
-  padding-left: 0;
-  font-family: "Courier Prime", "Courier New", Courier, monospace;
-}
-
 .sidebar-actions {
   display: flex;
   flex-direction: column;
@@ -374,9 +344,9 @@ textarea {
 .desk {
   position: relative;
   overflow: auto;
-  padding: 52px clamp(24px, 4vw, 56px) 42px;
+  padding: 92px clamp(24px, 4vw, 56px) 42px;
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   align-items: flex-start;
   background:
     linear-gradient(90deg, var(--grid-color) 1px, transparent 1px),
@@ -390,10 +360,10 @@ textarea {
 }
 
 .desk-status-list {
-  position: absolute;
-  top: 66px;
-  right: 14px;
-  z-index: 3;
+  position: fixed;
+  top: 82px;
+  right: 16px;
+  z-index: 6;
   display: grid;
   gap: 6px;
   max-width: min(280px, calc(100vw - 28px));
@@ -410,11 +380,59 @@ textarea {
   line-height: 1.35;
 }
 
-.theme-toggle {
-  position: absolute;
+/* Undo, redo and theme toggle stay anchored to the top right of the window. */
+.top-bar {
+  position: fixed;
   top: 16px;
   right: 16px;
-  z-index: 4;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.top-bar .icon-action-button {
+  width: 44px;
+  height: 44px;
+}
+
+.icon-action-button--undo {
+  background: var(--button-undo-bg);
+}
+
+.icon-action-button--redo {
+  background: var(--button-redo-bg);
+}
+
+.icon-action-button--undo:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--button-undo-bg) 80%, white);
+}
+
+.icon-action-button--redo:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--button-redo-bg) 80%, white);
+}
+
+.icon-action-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+  transform: none;
+  box-shadow: 2px 2px 0 var(--shadow-color);
+}
+
+.icon-action-button[data-tooltip]:disabled:hover::after {
+  content: none;
+}
+
+.top-bar .icon-action-button[data-tooltip]:hover::after {
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.theme-toggle {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -582,7 +600,7 @@ textarea {
 
 .modal-copy {
   margin: 0 0 20px;
-  color: #45394d;
+  color: var(--text-color);
   font-size: 0.95rem;
   line-height: 1.45;
 }
@@ -599,108 +617,204 @@ textarea {
 }
 
 .modal-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-height: 42px;
   padding: 0 12px;
-  color: #251d2b;
-  background: #fff9f1;
-  border: 2px solid #251d2b;
+  color: var(--text-color);
+  background: var(--surface-color);
+  border: 2px solid var(--border-color);
   border-radius: 6px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 3px 3px 0 rgba(37, 29, 43, 0.28);
+  box-shadow: 3px 3px 0 var(--border-color);
 }
 
-.modal-button:hover {
-  background: #dff7f2;
+.modal-button:hover:not(:disabled) {
+  background: var(--surface-strong);
 }
 
-.modal-button-danger {
-  background: #ff7aaa;
+.modal-button-primary {
+  color: var(--surface-color);
+  background: var(--border-color);
   font-weight: 800;
-  box-shadow: 4px 4px 0 #251d2b;
+  box-shadow: 4px 4px 0 var(--shadow-color);
 }
 
-.modal-button-danger:hover {
-  background: #ff95bb;
+.modal-button-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--border-color) 85%, white);
 }
 
-.modal-button-cancel {
-  background: #fff0a7;
+.modal-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.modal-card .import-options {
+  margin-bottom: 16px;
+}
+
+.modal-card .import-options label {
+  background: var(--surface-color);
+  border-color: var(--border-color);
+  cursor: pointer;
+}
+
+.modal-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.modal-choice {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 22px 12px;
+  color: var(--text-color);
+  background: var(--surface-color);
+  border: 3px solid var(--border-color);
+  border-radius: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: var(--control-shadow);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.modal-choice:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--control-shadow-hover);
+}
+
+.modal-choice:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 var(--border-color);
+}
+
+.modal-choice:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .page-stack {
   display: grid;
   gap: 44px;
-  width: min(100%, 8.5in);
+}
+
+/* A real Letter page. Screen pages and printed pages both use this, and
+   main.jsx paginates with the same numbers (PAGE_CONTENT_HEIGHT,
+   LINE_HEIGHT, BLOCK_GAP, HEADER_HEIGHT), so the PDF matches the screen. */
+.sheet {
+  position: relative;
+  flex: none;
+  width: 8.5in;
+  height: 11in;
+  padding: 1in 1in 1in 1.5in;
+  color: #111;
+  font-family: "Courier Prime", "Courier New", Courier, monospace;
+  font-size: 16px;
+  line-height: 16px;
 }
 
 .page {
-  position: relative;
-  width: min(100%, 8.5in);
-  height: 11in;
-  margin: 0 auto;
-  padding: 0.95in 1in 0.82in 1.5in;
   background: var(--page-bg);
-  border: 1px solid rgba(37, 29, 43, 0.12);
+  /* Outline, not border, so the text area stays exactly 6in wide. */
+  outline: 1px solid rgba(37, 29, 43, 0.12);
   box-shadow: var(--page-shadow);
 }
 
-.page-number {
+.sheet-number {
   position: absolute;
-  top: 0.45in;
-  right: 0.6in;
-  color: #111;
-  font-family: "Courier Prime", "Courier New", Courier, monospace;
-  font-size: 12pt;
-  line-height: 1;
+  top: 0.5in;
+  right: 1in;
 }
 
-.screenplay-header {
+/* Title, blank line, author, two blank lines: HEADER_HEIGHT in main.jsx. */
+.sheet-header {
   display: grid;
-  gap: 0;
-  margin-bottom: 0.4in;
+  grid-template-rows: 16px 16px;
+  row-gap: 16px;
+  height: 80px;
+  text-align: center;
+}
+
+.sheet-title,
+.screenplay-title {
+  font-weight: 700;
 }
 
 .screenplay-title,
 .author-input {
-  font-family: "Courier Prime", "Courier New", Courier, monospace;
-}
-
-.screenplay-title {
+  display: block;
   width: 100%;
-  margin-bottom: 0;
+  height: 16px;
+  padding: 0;
   color: var(--text-color);
   background: transparent;
   border: 0;
   outline: 0;
-  font-family: "Courier Prime", "Courier New", Courier, monospace;
-  font-size: 12pt;
-  font-weight: 700;
+  font: inherit;
+  line-height: 16px;
   text-align: center;
 }
 
-.script-lines {
+.screenplay-title {
+  font-weight: 700;
+}
+
+.sheet-line {
+  min-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.sheet-line--character {
+  text-align: center;
+}
+
+.sheet-line--parenthetical {
+  width: 52%;
+  margin-inline: auto;
+}
+
+.sheet-line--dialogue {
+  width: 66.666%;
+  margin-inline: auto;
+}
+
+.sheet-line.has-gap,
+.script-line.has-gap {
+  margin-top: 16px;
+}
+
+/* Off-screen copy of the lines at page width, for measuring heights. */
+.line-measurer {
+  position: absolute;
+  top: 0;
+  left: -10000px;
+  width: 6in;
+  visibility: hidden;
+  pointer-events: none;
   font-family: "Courier Prime", "Courier New", Courier, monospace;
-  font-size: 12pt;
-  line-height: 1.08;
+  font-size: 16px;
+  line-height: 16px;
 }
 
 .script-line {
   position: relative;
-  min-height: 18px;
-  margin-bottom: 0.12in;
-  padding-right: 28px;
-}
-
-.script-line.dialogue {
-  margin-bottom: 0.18in;
 }
 
 .script-line textarea,
 .script-line .line-input {
   display: block;
   width: 100%;
-  min-height: 18px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
   resize: none;
   color: var(--text-color);
@@ -717,6 +831,7 @@ textarea {
 }
 
 .script-line .line-input {
+  height: 16px;
   overflow: visible;
   position: relative;
   background: transparent;
@@ -726,7 +841,7 @@ textarea {
 .line-type-menu-wrap {
   position: absolute;
   top: 50%;
-  right: 0;
+  right: -44px;
   z-index: 3;
   transform: translateY(-50%);
 }
@@ -735,6 +850,7 @@ textarea {
   display: grid;
   width: 28px;
   height: 28px;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   place-items: center;
   padding: 0;
   color: var(--text-color);
@@ -863,7 +979,7 @@ textarea {
 
 .script-line.is-active {
   outline: 2px dashed rgba(255, 79, 147, 0.58);
-  outline-offset: 5px;
+  outline-offset: 4px;
 }
 
 @media (max-width: 820px) {
@@ -890,11 +1006,6 @@ textarea {
     padding: 18px;
   }
 
-  .page {
-    height: auto;
-    min-height: 11in;
-    padding: 0.65in 0.45in 0.68in 0.6in;
-  }
 }
 
 .print-script {
@@ -902,37 +1013,23 @@ textarea {
 }
 
 @media print {
-  /* Standard screenplay page: Letter, 1.5in left / 1in elsewhere, page
-     number top-right on every page after the first. */
+  /* Each .print-sheet is a full Letter page with its own margins. */
   @page {
     size: letter;
-    margin: 1in 1in 1in 1.5in;
-    @top-right {
-      content: counter(page) ".";
-      font-family: "Courier Prime", "Courier New", Courier, monospace;
-      font-size: 12pt;
-      vertical-align: bottom;
-      padding-bottom: 0.5in;
-    }
+    margin: 0;
   }
 
-  @page:first {
-    @top-right {
-      content: "";
-    }
-  }
-
-  :root,
+  html,
   body {
     margin: 0;
+    min-height: 0;
     background: #fff;
   }
 
-  /* Print only the static copy of the script, never the editor UI. */
+  /* Print only the static copy of the pages, never the editor UI. */
   .app-shell {
     display: block;
-    min-height: auto;
-    padding: 0;
+    min-height: 0;
     background: #fff;
   }
 
@@ -942,62 +1039,17 @@ textarea {
 
   .print-script {
     display: block;
+  }
+
+  .print-sheet {
+    overflow: hidden;
     color: #000;
-    font-family: "Courier Prime", "Courier New", Courier, monospace;
-    font-size: 12pt;
-    line-height: 12pt;
+    break-after: page;
+    page-break-after: always;
   }
 
-  .print-header {
-    margin-bottom: 36pt;
-    text-align: center;
-  }
-
-  .print-title {
-    font-weight: 700;
-  }
-
-  .print-author {
-    margin-top: 12pt;
-  }
-
-  .print-line {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    orphans: 2;
-    widows: 2;
-  }
-
-  /* One blank line between elements; none inside a speech. */
-  .print-block + .print-block {
-    margin-top: 12pt;
-  }
-
-  .print-block--scene-title {
-    break-after: avoid;
-    page-break-after: avoid;
-  }
-
-  .print-block--speech {
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-
-  .print-line--character {
-    text-align: center;
-    break-after: avoid;
-    page-break-after: avoid;
-  }
-
-  .print-line--parenthetical {
-    width: 52%;
-    margin: 0 auto;
-    break-after: avoid;
-    page-break-after: avoid;
-  }
-
-  .print-line--dialogue {
-    width: 66.666%;
-    margin: 0 auto;
+  .print-sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
 }
