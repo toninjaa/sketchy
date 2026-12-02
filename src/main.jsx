@@ -78,6 +78,22 @@ function parentheticalEditableText(line) {
   return `(${editableText(line)})`;
 }
 
+// Caret position at the end of a line's text: just inside the ")" for a
+// parenthetical, since its input shows the text wrapped in parentheses.
+function endCaret(type, text) {
+  return (type === "parenthetical" ? 1 : 0) + cleanStoredText(type, text).length;
+}
+
+// Keeps a parenthetical's caret/selection between its "(" and ")".
+function clampParentheticalSelection(element) {
+  const max = Math.max(1, element.value.length - 1);
+  const start = Math.min(Math.max(element.selectionStart, 1), max);
+  const end = Math.min(Math.max(element.selectionEnd, 1), max);
+  if (start !== element.selectionStart || end !== element.selectionEnd) {
+    element.setSelectionRange(start, end);
+  }
+}
+
 function parseParentheticalInput(rawValue) {
   let inner = rawValue;
   if (inner.startsWith("(")) inner = inner.slice(1);
@@ -680,7 +696,8 @@ function App() {
     setLines(snapshot.lines);
     if (focusLine) {
       composingLineIdRef.current = focusLine.id;
-      editorSelectionRef.current = { id: focusLine.id, start: sheetText(focusLine).length, end: sheetText(focusLine).length };
+      const caret = endCaret(focusLine.type, focusLine.text);
+      editorSelectionRef.current = { id: focusLine.id, start: caret, end: caret };
       setActiveId(focusLine.id);
     }
     setHistoryState({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
@@ -759,7 +776,8 @@ function App() {
       const next = [...current];
       next.splice(index + 1, 0, newLine);
       composingLineIdRef.current = newLine.id;
-      editorSelectionRef.current = { id: newLine.id, start: 0, end: 0 };
+      const caret = type === "parenthetical" ? 1 : 0;
+      editorSelectionRef.current = { id: newLine.id, start: caret, end: caret };
       setActiveId(newLine.id);
       return next;
     });
@@ -806,11 +824,8 @@ function App() {
     const index = TYPES.findIndex((type) => type.id === line.type);
     const nextType = TYPES[(index + 1) % TYPES.length].id;
     composingLineIdRef.current = line.id;
-    editorSelectionRef.current = {
-      id: line.id,
-      start: line.text.length,
-      end: line.text.length,
-    };
+    const caret = endCaret(nextType, line.text);
+    editorSelectionRef.current = { id: line.id, start: caret, end: caret };
     updateLine(line.id, { type: nextType });
   }
 
@@ -841,11 +856,10 @@ function App() {
     const rawValue = event.target.value;
     const cursor = event.target.selectionStart;
     const inner = parseParentheticalInput(rawValue);
-    const wrapped = `(${inner})`;
-    let nextCursor = cursor;
-
-    if (nextCursor < 1) nextCursor = 1;
-    if (nextCursor > wrapped.length - 1) nextCursor = Math.max(1, wrapped.length - 1);
+    // Keep the caret right after what was typed: count the text before it,
+    // ignoring parentheses, then step past the "(".
+    const textBeforeCursor = rawValue.slice(0, cursor).replace(/[()]/g, "");
+    const nextCursor = 1 + Math.min(textBeforeCursor.length, inner.length);
 
     composingLineIdRef.current = line.id;
     editorSelectionRef.current = { id: line.id, start: nextCursor, end: nextCursor };
@@ -1376,8 +1390,8 @@ function App() {
                                   composingLineIdRef.current = line.id;
                                   editorSelectionRef.current = {
                                     id: line.id,
-                                    start: line.text.length,
-                                    end: line.text.length,
+                                    start: endCaret(type.id, line.text),
+                                    end: endCaret(type.id, line.text),
                                   };
                                   updateLine(line.id, { type: type.id });
                                 }}
@@ -1399,6 +1413,7 @@ function App() {
                         onBlur={(event) => handleLineBlur(event, line.id)}
                         onChange={(event) => handleParentheticalChange(event, line)}
                         onKeyDown={(event) => handleParentheticalKeyDown(event, line)}
+                        onSelect={(event) => clampParentheticalSelection(event.target)}
                         rows={1}
                         aria-label={TYPE_BY_ID[line.type].label}
                       />
