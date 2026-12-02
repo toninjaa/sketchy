@@ -770,6 +770,33 @@ function App() {
     });
   }
 
+  // Backspace at the very start of a line joins it onto the end of the line
+  // above (an empty line just goes away), like a text editor. The caret lands
+  // where the two lines meet, so holding Backspace keeps deleting upward.
+  function mergeIntoPreviousLine(line) {
+    const index = lines.findIndex((candidate) => candidate.id === line.id);
+    if (index === 0) {
+      if (!line.text && lines.length > 1) removeLine(line.id);
+      return;
+    }
+    if (index < 0) return;
+
+    const previous = lines[index - 1];
+    const previousText = cleanStoredText(previous.type, previous.text);
+    const caret = (previous.type === "parenthetical" ? 1 : 0) + previousText.length;
+    const mergedText = cleanStoredText(previous.type, previousText + cleanStoredText(line.type, line.text));
+
+    composingLineIdRef.current = previous.id;
+    editorSelectionRef.current = { id: previous.id, start: caret, end: caret };
+    setOpenLineTypeMenuId(null);
+    setLines((current) =>
+      current
+        .filter((candidate) => candidate.id !== line.id)
+        .map((candidate) => (candidate.id === previous.id ? { ...candidate, text: mergedText } : candidate)),
+    );
+    setActiveId(previous.id);
+  }
+
   function cycleType(line) {
     const index = TYPES.findIndex((type) => type.id === line.type);
     const nextType = TYPES[(index + 1) % TYPES.length].id;
@@ -836,6 +863,7 @@ function App() {
     if (pos === end) {
       if (event.key === "Backspace" && pos <= 1) {
         event.preventDefault();
+        mergeIntoPreviousLine(line);
         return;
       }
       if (event.key === "Delete" && pos >= length - 1) {
@@ -927,9 +955,10 @@ function App() {
       event.preventDefault();
       addLine(line.id);
     }
-    if (event.key === "Backspace" && !line.text && lines.length > 1) {
+    const element = event.target;
+    if (event.key === "Backspace" && element.selectionStart === 0 && element.selectionEnd === 0) {
       event.preventDefault();
-      removeLine(line.id);
+      mergeIntoPreviousLine(line);
     }
   }
 
