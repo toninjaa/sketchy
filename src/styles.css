@@ -652,14 +652,35 @@ textarea {
   opacity: 0.55;
 }
 
-.modal-card .import-options {
-  margin-bottom: 16px;
+/* Top-left X that closes the modal; the card makes room for it. */
+.modal-card--closable {
+  padding-top: 56px;
 }
 
-.modal-card .import-options label {
+.modal-close {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  padding: 0;
+  color: var(--text-color);
   background: var(--surface-color);
-  border-color: var(--border-color);
+  border: 2px solid var(--border-color);
+  border-radius: 8px;
   cursor: pointer;
+  box-shadow: 2px 2px 0 var(--border-color);
+}
+
+.modal-close:hover {
+  background: var(--surface-strong);
+}
+
+.modal-close:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--border-color);
 }
 
 .modal-choice-grid {
@@ -670,6 +691,7 @@ textarea {
 
 .modal-choice {
   display: grid;
+  align-content: start;
   justify-items: center;
   gap: 10px;
   padding: 22px 12px;
@@ -683,6 +705,15 @@ textarea {
   transition:
     transform 120ms ease,
     box-shadow 120ms ease;
+}
+
+/* Smaller, lighter helper text under a choice label. */
+.modal-choice-hint {
+  max-width: 22ch;
+  color: var(--muted-color);
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.35;
 }
 
 .modal-choice:hover:not(:disabled) {
@@ -1041,7 +1072,12 @@ textarea {
     display: block;
   }
 
+  /* No fixed height or bottom padding: if the browser or printer adds its own
+     page margins, an exactly-11in sheet would spill onto an extra blank page.
+     Pagination already caps content at 9in, so each sheet is at most 10in. */
   .print-sheet {
+    height: auto;
+    padding-bottom: 0;
     overflow: hidden;
     color: #000;
     break-after: page;

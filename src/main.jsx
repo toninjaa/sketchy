@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, Redo2, RefreshCw, FilePlus2, Undo2 } from "lucide-react";
+import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X } from "lucide-react";
 import "./styles.css";
 
 // TODO: don't autofill anything besides character
@@ -60,6 +60,8 @@ const HISTORY_LIMIT = 200;
 const HISTORY_PAUSE_MS = 1000;
 const HISTORY_BURST_MS = 3000;
 const MODAL_COLORS = ["new", "download", "copy", "import", "restore"];
+const UPLOAD_EXTENSIONS = [".txt", ".text", ".md", ".fountain", ".pdf"];
+const UPLOAD_ACCEPT = [...UPLOAD_EXTENSIONS, "text/plain", "application/pdf"].join(",");
 
 function cleanStoredText(type, text) {
   if (type === "parenthetical") return text.replace(/[()]/g, "");
@@ -380,7 +382,6 @@ function App() {
   const [lines, setLines] = useState(initialLines);
   const [activeId, setActiveId] = useState(initialLines[0]?.id ?? null);
   const [importText, setImportText] = useState("");
-  const [importMode, setImportMode] = useState("replace");
   const [status, setStatus] = useState("");
   const [isImporting, setIsImporting] = useState(false);
   // Which modal is open: null | "new-script" | "import-choice" | "import-paste".
@@ -969,7 +970,7 @@ function App() {
       return false;
     }
 
-    setLines((current) => (importMode === "append" ? [...current, ...parsed] : parsed));
+    setLines(parsed);
     setActiveId(parsed[0].id);
     setImportText("");
     flashStatus(`Imported ${parsed.length} lines from ${label}.`);
@@ -1004,11 +1005,22 @@ function App() {
     background: `var(--button-${MODAL_COLORS[((modalColorIndex % MODAL_COLORS.length) + MODAL_COLORS.length) % MODAL_COLORS.length]}-bg)`,
   };
 
-  function renderModal(labelId, children) {
+  function renderModal(labelId, children, { closeButton = false } = {}) {
     return (
       <div className="modal-root" role="presentation">
         <button type="button" className="modal-backdrop" aria-label="Close dialog" onClick={closeModal} />
-        <div className="modal-card" style={modalStyle} role="dialog" aria-modal="true" aria-labelledby={labelId}>
+        <div
+          className={`modal-card ${closeButton ? "modal-card--closable" : ""}`}
+          style={modalStyle}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={labelId}
+        >
+          {closeButton && (
+            <button type="button" className="modal-close" onClick={closeModal} aria-label="Close">
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
           {children}
         </div>
       </div>
@@ -1146,7 +1158,7 @@ function App() {
         ref={fileInputRef}
         className="hidden-file-input"
         type="file"
-        accept=".txt,.text,.md,.fountain,.pdf,text/plain,application/pdf"
+        accept={UPLOAD_ACCEPT}
         onChange={handleFileUpload}
         disabled={isImporting}
         tabIndex={-1}
@@ -1159,50 +1171,23 @@ function App() {
             "import-choice-title",
             <>
               <h2 id="import-choice-title" className="modal-title">
-                Upload a script
+                Upload A Script
               </h2>
-              <p className="modal-copy">Paste script text, or upload a TXT or PDF file.</p>
-
-              <div className="import-options" aria-label="Import mode">
-                <label>
-                  <input
-                    type="radio"
-                    name="import-mode"
-                    value="replace"
-                    checked={importMode === "replace"}
-                    onChange={(event) => setImportMode(event.target.value)}
-                  />
-                  Replace current script
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="import-mode"
-                    value="append"
-                    checked={importMode === "append"}
-                    onChange={(event) => setImportMode(event.target.value)}
-                  />
-                  Add to the end
-                </label>
-              </div>
+              <p className="modal-copy">Paste script text, or upload a script file. This replaces the current script.</p>
 
               <div className="modal-choice-grid">
                 <button type="button" className="modal-choice" onClick={() => openModal("import-paste")}>
                   <ClipboardPaste size={22} aria-hidden="true" />
-                  Paste text
+                  Paste Text
                 </button>
                 <button type="button" className="modal-choice" onClick={chooseFileToUpload} disabled={isImporting}>
                   <FileUp size={22} aria-hidden="true" />
-                  Upload a file
-                </button>
-              </div>
-
-              <div className="modal-actions modal-actions--single">
-                <button type="button" className="modal-button" onClick={closeModal}>
-                  Cancel
+                  Upload File
+                  <span className="modal-choice-hint">(this must be a {UPLOAD_EXTENSIONS.join(", ")} file)</span>
                 </button>
               </div>
             </>,
+            { closeButton: true },
           )}
 
         {modal === "import-paste" &&
@@ -1210,7 +1195,7 @@ function App() {
             "import-paste-title",
             <>
               <h2 id="import-paste-title" className="modal-title">
-                Paste script text
+                Paste Script Text
               </h2>
               <textarea
                 className="paste-box"
@@ -1234,7 +1219,7 @@ function App() {
                   disabled={!importText.trim()}
                 >
                   <ClipboardPaste size={16} aria-hidden="true" />
-                  Parse and Paste
+                  Parse And Paste
                 </button>
               </div>
             </>,
@@ -1245,7 +1230,7 @@ function App() {
             "new-script-title",
             <>
               <h2 id="new-script-title" className="modal-title">
-                Start a new script?
+                Start A New Script?
               </h2>
               <p className="modal-copy">
                 Creating a new script will delete the current script. Please make sure to export it first
@@ -1253,7 +1238,7 @@ function App() {
               </p>
               <div className="modal-actions">
                 <button type="button" className="modal-button modal-button-primary" onClick={startNewScript}>
-                  Delete and Start New Script
+                  Delete And Start New Script
                 </button>
                 <button type="button" className="modal-button" onClick={closeModal}>
                   Cancel
