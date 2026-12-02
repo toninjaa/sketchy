@@ -10,7 +10,7 @@ const TYPES = [
     id: "character",
     label: "Character",
     next: "dialogue",
-    placeholder: "MAYA",
+    placeholder: "CHARACTER NAME",
   },
   {
     id: "dialogue",
@@ -253,6 +253,51 @@ function scriptToHtml(scriptTitle, scriptAuthor, scriptLines) {
     });
   });
   return `<div>${parts.join("")}</div>`;
+}
+
+// Width of text in the screenplay font, for placing the ghost name suggestion.
+const SCRIPT_FONT = `${LINE_HEIGHT}px "Courier Prime", "Courier New", Courier, monospace`;
+let textMeasureContext = null;
+function scriptTextWidth(text) {
+  if (!text) return 0;
+  textMeasureContext ??= document.createElement("canvas").getContext("2d");
+  textMeasureContext.font = SCRIPT_FONT;
+  return textMeasureContext.measureText(text).width;
+}
+
+// Character names ranked for suggesting on the character line at `index`.
+// The most likely next speaker comes first: in a back-and-forth that's the
+// person who spoke before the last speaker. Then everyone else by how
+// recently they spoke, then names that only appear later in the script.
+function rankCharacterNames(scriptLines, index) {
+  const nameOf = (line) => line.text.trim().toUpperCase();
+  const recent = [];
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const line = scriptLines[i];
+    if (line.type !== "character" || !nameOf(line) || recent.includes(nameOf(line))) continue;
+    recent.push(nameOf(line));
+  }
+  const later = [];
+  for (let i = index + 1; i < scriptLines.length; i += 1) {
+    const line = scriptLines[i];
+    if (line.type !== "character" || !nameOf(line)) continue;
+    if (!recent.includes(nameOf(line)) && !later.includes(nameOf(line))) later.push(nameOf(line));
+  }
+  const [lastSpeaker, ...others] = recent;
+  return { lastSpeaker, ranked: [...others, ...(lastSpeaker ? [lastSpeaker] : []), ...later] };
+}
+
+// The name to suggest for a character line, or null. With nothing typed yet it
+// never suggests the person who just spoke.
+function suggestCharacterName(scriptLines, line) {
+  const index = scriptLines.findIndex((candidate) => candidate.id === line.id);
+  if (index < 0) return null;
+  const typed = line.text.trim().toUpperCase();
+  const { lastSpeaker, ranked } = rankCharacterNames(scriptLines, index);
+  const match = ranked.find(
+    (name) => name.startsWith(typed) && name !== typed && (typed || name !== lastSpeaker),
+  );
+  return match ?? null;
 }
 
 // Which visual row the caret is on in a wrapping textarea, and how many rows it has.
@@ -676,54 +721,14 @@ function App() {
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
-  const characterNames = useMemo(() => {
-    const names = new Set();
-    for (const line of lines) {
-      if (line.type !== "character") continue;
-      const name = line.text.trim();
-      if (name) names.add(name.toUpperCase());
-    }
-    return [...names].sort();
-  }, [lines]);
+  // Ghost-text suggestion for the active character line.
   const activeCharacterCompletion = useMemo(() => {
     if (!activeLine || activeLine.type !== "character") return null;
-    const prefix = activeLine.text.trim().toUpperCase();
-    if (!prefix) return null;
-    const matches = characterNames.filter((name) => name.startsWith(prefix) && name !== prefix);
-    if (matches.length !== 1) return null;
-    return {
-      full: matches[0],
-      suffix: matches[0].slice(prefix.length),
-    };
-  }, [activeLine, characterNames]);
-
-  const wrapperRefs = useRef({});
-  const measureFullRef = useRef(null);
-  const measurePrefixRef = useRef(null);
-  const [suffixLeft, setSuffixLeft] = useState(0);
-
-  useEffect(() => {
-    if (!activeLine || !activeCharacterCompletion || activeLine.type !== "character") {
-      setSuffixLeft(0);
-      return;
-    }
-    const wrapper = wrapperRefs.current[activeLine.id];
-    const fullEl = measureFullRef.current;
-    const prefixEl = measurePrefixRef.current;
-    if (!wrapper || !fullEl || !prefixEl) return;
-
-    // Update measurement elements
-    fullEl.textContent = (editableText(activeLine) || "") + activeCharacterCompletion.suffix;
-    prefixEl.textContent = editableText(activeLine) || "";
-
-    requestAnimationFrame(() => {
-      const wrapperRect = wrapper.getBoundingClientRect();
-      const fullWidth = fullEl.getBoundingClientRect().width;
-      const prefixWidth = prefixEl.getBoundingClientRect().width;
-      const left = Math.round(wrapperRect.width / 2 - fullWidth / 2 + prefixWidth);
-      setSuffixLeft(left);
-    });
-  }, [activeCharacterCompletion, activeLine, editableText, activeId]);
+    const full = suggestCharacterName(lines, activeLine);
+    if (!full) return null;
+    const typed = activeLine.text.trim().toUpperCase();
+    return { full, suffix: full.slice(typed.length) };
+  }, [activeLine, lines]);
 
   useEffect(() => {
     const targetId = editorSelectionRef.current?.id ?? composingLineIdRef.current ?? activeId;
@@ -807,13 +812,6 @@ function App() {
       end: line.text.length,
     };
     updateLine(line.id, { type: nextType });
-  }
-
-  function completeCharacterName(line) {
-    const prefix = line.text.trim().toUpperCase();
-    if (!prefix) return null;
-    const matches = characterNames.filter((name) => name.startsWith(prefix) && name !== prefix);
-    return matches.length === 1 ? matches[0] : null;
   }
 
   function focusNextScriptInput() {
@@ -930,22 +928,32 @@ function App() {
     return true;
   }
 
+  // Fills in the character name and moves to that character's dialogue: the
+  // next line if it's already dialogue or a parenthetical, else a new one.
+  function acceptCharacterName(line, name) {
+    updateLine(line.id, { text: name });
+    const index = lines.findIndex((candidate) => candidate.id === line.id);
+    const next = lines[index + 1];
+    if (next && (next.type === "dialogue" || next.type === "parenthetical")) {
+      const caret = next.type === "parenthetical" ? 1 : 0;
+      composingLineIdRef.current = next.id;
+      editorSelectionRef.current = { id: next.id, start: caret, end: caret };
+      setActiveId(next.id);
+    } else {
+      addLine(line.id, "dialogue");
+    }
+  }
+
   function handleKeyDown(event, line) {
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && moveToAdjacentLine(event, line)) {
       return;
     }
     if (event.key === "Tab") {
       event.preventDefault();
-      if (line.type === "character") {
-        const completion = completeCharacterName(line);
-        if (completion) {
-          composingLineIdRef.current = line.id;
-          editorSelectionRef.current = {
-            id: line.id,
-            start: completion.length,
-            end: completion.length,
-          };
-          updateLine(line.id, { text: completion });
+      if (line.type === "character" && !event.shiftKey) {
+        const suggestion = line.id === activeId ? activeCharacterCompletion?.full : null;
+        if (suggestion || line.text.trim()) {
+          acceptCharacterName(line, suggestion ?? line.text.trim());
           return;
         }
       }
@@ -1395,40 +1403,40 @@ function App() {
                         aria-label={TYPE_BY_ID[line.type].label}
                       />
                     ) : line.type === "character" ? (
-                      <div
-                        className="line-input-wrapper"
-                        ref={(el) => {
-                          if (el) wrapperRefs.current[line.id] = el;
-                          else delete wrapperRefs.current[line.id];
-                        }}
-                      >
-                        <input
-                          ref={(element) => assignInputRef(line.id, element)}
-                          className="line-input"
-                          type="text"
-                          value={editableText(line)}
-                          placeholder={TYPE_BY_ID[line.type].placeholder}
-                          onFocus={() => handleLineFocus(line.id)}
-                          onBlur={(event) => handleLineBlur(event, line.id)}
-                          onChange={(event) => handleLineChange(event, line)}
-                          onKeyDown={(event) => handleKeyDown(event, line)}
-                          aria-label={TYPE_BY_ID[line.type].label}
-                          autoComplete="off"
-                        />
-                        {line.id === activeId && activeCharacterCompletion ? (
-                          <div className="inline-completion" aria-hidden="true">
-                            <span className="inline-completion-prefix">{editableText(line)}</span>
-                            <span
-                              className="inline-completion-suffix"
-                              style={{ position: "absolute", left: `${suffixLeft}px`, top: "50%", transform: "translateY(-50%)" }}
-                            >
-                              {activeCharacterCompletion.suffix}
-                            </span>
-                            <span ref={measureFullRef} className="inline-measure" aria-hidden="true" />
-                            <span ref={measurePrefixRef} className="inline-measure" aria-hidden="true" />
+                      (() => {
+                        const completion = line.id === activeId ? activeCharacterCompletion : null;
+                        const typedWidth = completion ? scriptTextWidth(editableText(line)) : 0;
+                        const suffixWidth = completion ? scriptTextWidth(completion.suffix) : 0;
+                        return (
+                          <div className="line-input-wrapper">
+                            <input
+                              ref={(element) => assignInputRef(line.id, element)}
+                              className="line-input"
+                              type="text"
+                              value={editableText(line)}
+                              placeholder={completion ? "" : TYPE_BY_ID[line.type].placeholder}
+                              // Room for the suggested rest of the name, so typed text plus
+                              // suggestion sit centered where the accepted name will be.
+                              style={completion ? { paddingRight: `${suffixWidth}px` } : undefined}
+                              onFocus={() => handleLineFocus(line.id)}
+                              onBlur={(event) => handleLineBlur(event, line.id)}
+                              onChange={(event) => handleLineChange(event, line)}
+                              onKeyDown={(event) => handleKeyDown(event, line)}
+                              aria-label={TYPE_BY_ID[line.type].label}
+                              autoComplete="off"
+                            />
+                            {completion && (
+                              <span
+                                className="inline-completion-suffix"
+                                style={{ left: `calc(50% + ${(typedWidth - suffixWidth) / 2}px)` }}
+                                aria-hidden="true"
+                              >
+                                {completion.suffix}
+                              </span>
+                            )}
                           </div>
-                        ) : null}
-                      </div>
+                        );
+                      })()
                     ) : (
                       <textarea
                         ref={(element) => assignInputRef(line.id, element, true)}
