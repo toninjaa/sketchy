@@ -1,0 +1,39 @@
+# Frontend Standards
+
+Conventions for the Sketchy UI. Follow these when adding or changing anything users see.
+
+## Capitalization
+
+**Capitalize every word in modal titles and button labels**, including short words like "a", "and", "to" and "the".
+
+| Do | Don't |
+| --- | --- |
+| Upload A Script | Upload a script |
+| Parse And Paste | Parse and paste |
+| Delete And Start New Script | Delete and Start New Script |
+| Start A New Script? | Start a new script? |
+
+This covers:
+
+- Modal titles
+- Button labels, including icon buttons' tooltips (`data-tooltip`)
+- Option labels in menus and toggles (line types, theme options)
+
+These use normal sentence case instead:
+
+- Body and description text in modals (`.modal-copy`)
+- Helper text under a label, such as the accepted-file-types hint, written in parentheses and lowercase: `(this must be a .txt, .pdf file)`
+- Status messages (`Copied script to clipboard.`)
+- Placeholder text inside inputs
+- The screenplay itself
+
+## Modals
+
+- **Colors:** each modal that opens takes the next theme button color in sidebar order: New Script, Download PDF, Copy Script, Upload Script, Restore Backup, then it repeats. Set it through `renderModal` in `src/main.jsx`. Don't hard-code a modal background.
+- **Closing:** a modal that only offers choices has an X close button in its top-left corner (`renderModal(..., { closeButton: true })`) instead of a Cancel button. A modal that asks the user to confirm something destructive keeps an explicit Cancel button.
+- Clicking the backdrop always closes the modal.
+
+## Pages
+
+- The pages on screen and the downloaded PDF must look identical. Both use the `.sheet` rules in `src/styles.css` and the page geometry constants at the top of `src/main.jsx` (`PAGE_CONTENT_HEIGHT`, `LINE_HEIGHT`, `BLOCK_GAP`, `HEADER_HEIGHT`). Change them together.
+- Nothing may change the width of a line's text box on screen (padding, borders, buttons). Controls such as the line-type toggle sit in the page margin.
