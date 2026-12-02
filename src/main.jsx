@@ -162,6 +162,48 @@ function paginateLines(linesToPaginate) {
   return pages;
 }
 
+// Groups a character cue with the parentheticals/dialogue that follow it so the
+// print layout can keep each speech together across page breaks.
+function groupPrintBlocks(scriptLines) {
+  const blocks = [];
+  for (const line of scriptLines) {
+    const continuesSpeech = line.type === "parenthetical" || line.type === "dialogue";
+    const lastBlock = blocks[blocks.length - 1];
+    if (continuesSpeech && lastBlock?.type === "speech") {
+      lastBlock.lines.push(line);
+    } else {
+      blocks.push({ type: line.type === "character" ? "speech" : line.type, lines: [line] });
+    }
+  }
+  return blocks;
+}
+
+// Static, print-only copy of the script. The on-screen editor uses textareas
+// whose pixel heights are sized for the screen width, which leaves gaps or
+// clips text when printed, so the PDF is rendered from plain text instead.
+function PrintScript({ title, author, lines }) {
+  const blocks = groupPrintBlocks(lines);
+  return (
+    <div className="print-script" aria-hidden="true">
+      {(title.trim() || author.trim()) && (
+        <header className="print-header">
+          {title.trim() && <div className="print-title">{title.trim()}</div>}
+          {author.trim() && <div className="print-author">by {author.trim()}</div>}
+        </header>
+      )}
+      {blocks.map((block) => (
+        <div className={`print-block print-block--${block.type}`} key={block.lines[0].id}>
+          {block.lines.map((line) => (
+            <div className={`print-line print-line--${line.type}`} key={line.id}>
+              {displayText(line) || " "}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function looksUppercase(text) {
   const letters = text.replace(/[^A-Za-z]/g, "");
   return letters.length > 0 && letters === letters.toUpperCase();
@@ -1083,6 +1125,8 @@ function App() {
           ))}
         </div>
       </section>
+
+      <PrintScript title={title} author={author} lines={lines} />
     </main>
   );
 }
