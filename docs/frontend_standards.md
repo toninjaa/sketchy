@@ -37,3 +37,8 @@ These use normal sentence case instead:
 
 - The pages on screen and the downloaded PDF must look identical. Both use the `.sheet` rules in `src/styles.css` and the page geometry constants at the top of `src/main.jsx` (`PAGE_CONTENT_HEIGHT`, `LINE_HEIGHT`, `BLOCK_GAP`, `HEADER_HEIGHT`). Change them together.
 - Nothing may change the width of a line's text box on screen (padding, borders, buttons). Controls such as the line-type toggle sit in the page margin.
+
+## Keyboard Shortcuts
+
+- The app handles ⌘/Ctrl+B (bold), ⌘/Ctrl+I (italic), ⌘/Ctrl+Shift+X (strikethrough), ⌘/Ctrl+Z (undo) and ⌘/Ctrl+Shift+Z or Ctrl+Y (redo) itself and always calls `preventDefault`, so the browser's own action for that key (for example Safari's ⌘I "Email This Page") never runs.
+- Any new shortcut must do the same, and its toolbar button's tooltip shows the key (`Bold ⌘B`).

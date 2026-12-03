@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X } from "lucide-react";
+import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X, Bold, Italic, Strikethrough } from "lucide-react";
 import "./styles.css";
 
 // TODO: don't autofill anything besides character
@@ -214,7 +214,7 @@ function PrintScript({ title, author, pages }) {
           )}
           {pageLines.map(({ line, gapBefore }) => (
             <div className={sheetLineClass(line, gapBefore)} key={line.id}>
-              {sheetText(line) || " "}
+              {sheetText(line) ? <FormattedLineText line={line} /> : " "}
             </div>
           ))}
         </div>
@@ -258,17 +258,157 @@ function scriptToHtml(scriptTitle, scriptAuthor, scriptLines) {
     parenthetical: "margin-left:1.44in;margin-right:1.44in;",
     dialogue: "margin-left:1in;margin-right:1in;",
   };
-  const paragraph = (text, style) => `<p style="margin:0;${font}${style}">${escapeHtml(text) || "&nbsp;"}</p>`;
+  const paragraph = (html, style) => `<p style="margin:0;${font}${style}">${html || "&nbsp;"}</p>`;
   const parts = [];
-  if (scriptTitle.trim()) parts.push(paragraph(scriptTitle.trim(), "text-align:center;font-weight:bold;"));
-  if (scriptAuthor.trim()) parts.push(paragraph(`by ${scriptAuthor.trim()}`, "text-align:center;margin-top:12pt;"));
+  if (scriptTitle.trim()) parts.push(paragraph(escapeHtml(scriptTitle.trim()), "text-align:center;font-weight:bold;"));
+  if (scriptAuthor.trim()) parts.push(paragraph(escapeHtml(`by ${scriptAuthor.trim()}`), "text-align:center;margin-top:12pt;"));
   groupBlocks(scriptLines).forEach((block) => {
     block.lines.forEach((line, lineIndex) => {
       const gap = lineIndex === 0 && parts.length > 0 ? "margin-top:12pt;" : "";
-      parts.push(paragraph(displayText(line), `${typeStyle[line.type] ?? ""}${gap}`));
+      parts.push(paragraph(formattedLineHtml(line), `${typeStyle[line.type] ?? ""}${gap}`));
     });
   });
   return `<div>${parts.join("")}</div>`;
+}
+
+// Inline formatting. A line can carry `styles`: ranges over its stored text,
+// each { start, end, type } with type "bold" | "italic" | "strike".
+const FORMAT_TYPES = ["bold", "italic", "strike"];
+
+// Merges overlapping/touching ranges of the same type and drops empty ones.
+function normalizeStyles(styles) {
+  const result = [];
+  for (const type of FORMAT_TYPES) {
+    const ranges = styles
+      .filter((range) => range.type === type && range.end > range.start)
+      .sort((a, b) => a.start - b.start);
+    for (const range of ranges) {
+      const last = result[result.length - 1];
+      if (last && last.type === type && range.start <= last.end) {
+        last.end = Math.max(last.end, range.end);
+      } else {
+        result.push({ start: range.start, end: range.end, type });
+      }
+    }
+  }
+  return result;
+}
+
+function isFormatted(styles, type, start, end) {
+  return normalizeStyles(styles).some((range) => range.type === type && range.start <= start && range.end >= end);
+}
+
+// Turns `type` on for [start, end) if any of it is unformatted, else off.
+function toggleStyleRange(styles, type, start, end) {
+  if (!isFormatted(styles, type, start, end)) {
+    return normalizeStyles([...styles, { start, end, type }]);
+  }
+  const result = [];
+  for (const range of styles) {
+    if (range.type !== type || range.end <= start || range.start >= end) {
+      result.push(range);
+      continue;
+    }
+    if (range.start < start) result.push({ ...range, end: start });
+    if (range.end > end) result.push({ ...range, start: end });
+  }
+  return normalizeStyles(result);
+}
+
+// Moves style ranges to follow a text edit. Text typed right after formatted
+// text continues the formatting, like a word processor.
+function adjustStylesForEdit(styles, oldText, newText) {
+  if (!styles?.length || oldText === newText) return styles;
+  let prefix = 0;
+  const maxPrefix = Math.min(oldText.length, newText.length);
+  while (prefix < maxPrefix && oldText[prefix] === newText[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < oldText.length - prefix &&
+    suffix < newText.length - prefix &&
+    oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const removed = oldText.length - prefix - suffix;
+  const inserted = newText.length - prefix - suffix;
+  const removedEnd = prefix + removed;
+  const delta = inserted - removed;
+
+  const moved = styles.map((range) => {
+    let start;
+    if (range.start < prefix) start = range.start;
+    else if (range.start >= removedEnd && !(range.start === prefix && removed === 0)) start = range.start + delta;
+    else if (range.start === prefix && removed === 0) start = range.start + inserted;
+    else start = prefix + inserted;
+
+    let end;
+    if (range.end < prefix) end = range.end;
+    else if (range.end === prefix && removed === 0) end = range.end + inserted;
+    else if (range.end >= removedEnd) end = range.end + delta;
+    else end = prefix + inserted;
+
+    return { ...range, start, end };
+  });
+  return normalizeStyles(moved);
+}
+
+// Splits text into runs with the formatting types active on each.
+function styledRuns(text, styles) {
+  if (!styles?.length) return [{ text, types: [] }];
+  const points = new Set([0, text.length]);
+  for (const range of styles) {
+    points.add(Math.max(0, Math.min(text.length, range.start)));
+    points.add(Math.max(0, Math.min(text.length, range.end)));
+  }
+  const sorted = [...points].sort((a, b) => a - b);
+  const runs = [];
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const [from, to] = [sorted[i], sorted[i + 1]];
+    if (from === to) continue;
+    const types = FORMAT_TYPES.filter((type) =>
+      styles.some((range) => range.type === type && range.start <= from && range.end >= to),
+    );
+    runs.push({ text: text.slice(from, to), types });
+  }
+  return runs;
+}
+
+// A line's page text with its formatting, as React elements.
+function FormattedLineText({ line }) {
+  const runs = styledRuns(editableText(line), line.styles);
+  const content = runs.map((run, index) =>
+    run.types.length ? (
+      <span key={index} className={run.types.map((type) => `fmt-${type}`).join(" ")}>
+        {run.text}
+      </span>
+    ) : (
+      run.text
+    ),
+  );
+  if (line.type === "parenthetical") return <>({content})</>;
+  return <>{content}</>;
+}
+
+// A line's display text with its formatting, as HTML (for rich-text copy).
+function formattedLineHtml(line) {
+  const tags = { bold: "strong", italic: "em", strike: "s" };
+  const text = editableText(line);
+  const html = styledRuns(text, line.styles)
+    .map((run) =>
+      run.types.reduce((inner, type) => `<${tags[type]}>${inner}</${tags[type]}>`, escapeHtml(run.text)),
+    )
+    .join("");
+  return line.type === "parenthetical" && text.trim() ? `(${html})` : html;
+}
+
+// The word around a caret, as [start, end), or null if the caret isn't in one.
+function wordAt(text, caret) {
+  let start = caret;
+  let end = caret;
+  while (start > 0 && /\S/.test(text[start - 1])) start -= 1;
+  while (end < text.length && /\S/.test(text[end])) end += 1;
+  return end > start ? [start, end] : null;
 }
 
 // Width of text in the screenplay font, for placing the ghost name suggestion.
@@ -659,7 +799,9 @@ function App() {
     }
 
     const now = Date.now();
-    const structural = lines.length !== history.current.lines.length;
+    // Adding/removing a line or changing formatting is always its own step.
+    const structural = lines.length !== history.current.lines.length || history.isolateNext;
+    history.isolateNext = false;
     const startsNewStep =
       structural || now - history.lastChange > HISTORY_PAUSE_MS || now - history.burstStart > HISTORY_BURST_MS;
 
@@ -717,22 +859,60 @@ function App() {
     applySnapshot(history.future.pop());
   }
 
-  const undoRedoRef = useRef({ undo, redo });
-  undoRedoRef.current = { undo, redo };
+  // Bold/italic/strikethrough for the selected text in the focused line. With
+  // no selection it formats the word around the caret.
+  function toggleFormat(type) {
+    const line = lines.find((candidate) => candidate.id === activeId);
+    const element = line && inputRefs.current[line.id];
+    if (!line || !element || line.type === "character" || document.activeElement !== element) return;
+    const offset = line.type === "parenthetical" ? 1 : 0;
+    const text = cleanStoredText(line.type, line.text);
+    const toTextIndex = (position) => Math.min(Math.max(position - offset, 0), text.length);
+    let start = toTextIndex(element.selectionStart);
+    let end = toTextIndex(element.selectionEnd);
+    if (start === end) {
+      const word = wordAt(text, start);
+      if (!word) return;
+      [start, end] = word;
+    }
+    const styles = toggleStyleRange(line.styles ?? [], type, start, end);
+    historyRef.current.isolateNext = true;
+    composingLineIdRef.current = line.id;
+    editorSelectionRef.current = { id: line.id, start: element.selectionStart, end: element.selectionEnd };
+    setLines((current) =>
+      current.map((candidate) =>
+        candidate.id === line.id ? { ...candidate, styles: styles.length ? styles : undefined } : candidate,
+      ),
+    );
+  }
 
-  // Cmd/Ctrl+Z undoes and Cmd/Ctrl+Shift+Z or Ctrl+Y redoes across the whole
-  // script. Inside an open modal the text box keeps its own native undo.
+  const shortcutActionsRef = useRef({ undo, redo, toggleFormat });
+  shortcutActionsRef.current = { undo, redo, toggleFormat };
+
+  // Keyboard shortcuts: Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z or Ctrl+Y redo,
+  // Cmd/Ctrl+B bold, Cmd/Ctrl+I italic, Cmd/Ctrl+Shift+X strikethrough.
+  // The formatting keys are always claimed so the browser's own shortcuts
+  // (Safari's Cmd+I emails the page) never fire. Inside a modal, text boxes
+  // keep their native undo and nothing gets formatted.
   useEffect(() => {
     function handleShortcut(event) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (event.target.closest?.(".modal-root")) return;
       const key = event.key.toLowerCase();
+      const format =
+        key === "b" && !event.shiftKey ? "bold" : key === "i" && !event.shiftKey ? "italic" : key === "x" && event.shiftKey ? "strike" : null;
+      const inModal = Boolean(event.target.closest?.(".modal-root"));
+      if (format) {
+        event.preventDefault();
+        if (!inModal) shortcutActionsRef.current.toggleFormat(format);
+        return;
+      }
+      if (inModal) return;
       if (key === "z" && !event.shiftKey) {
         event.preventDefault();
-        undoRedoRef.current.undo();
+        shortcutActionsRef.current.undo();
       } else if ((key === "z" && event.shiftKey) || key === "y") {
         event.preventDefault();
-        undoRedoRef.current.redo();
+        shortcutActionsRef.current.redo();
       }
     }
     window.addEventListener("keydown", handleShortcut);
@@ -762,7 +942,9 @@ function App() {
       current.map((line) => {
         if (line.id !== id) return line;
         const next = { ...line, ...patch };
-        return { ...next, text: cleanStoredText(next.type, next.text) };
+        const text = cleanStoredText(next.type, next.text);
+        const styles = adjustStylesForEdit(line.styles, cleanStoredText(line.type, line.text), text);
+        return styles?.length ? { ...next, text, styles } : { ...next, text, styles: undefined };
       }),
     );
   }
@@ -815,7 +997,18 @@ function App() {
     setLines((current) =>
       current
         .filter((candidate) => candidate.id !== line.id)
-        .map((candidate) => (candidate.id === previous.id ? { ...candidate, text: mergedText } : candidate)),
+        .map((candidate) => {
+          if (candidate.id !== previous.id) return candidate;
+          const styles = normalizeStyles([
+            ...(previous.styles ?? []),
+            ...(line.styles ?? []).map((range) => ({
+              ...range,
+              start: range.start + previousText.length,
+              end: range.end + previousText.length,
+            })),
+          ]);
+          return { ...candidate, text: mergedText, styles: styles.length ? styles : undefined };
+        }),
     );
     setActiveId(previous.id);
   }
@@ -1152,6 +1345,26 @@ function App() {
       </aside>
 
       <div className="top-bar">
+        <div className="top-bar-group" role="group" aria-label="Text formatting">
+          {[
+            { type: "bold", label: "Bold", shortcut: "⌘B", Icon: Bold },
+            { type: "italic", label: "Italic", shortcut: "⌘I", Icon: Italic },
+            { type: "strike", label: "Strikethrough", shortcut: "⌘⇧X", Icon: Strikethrough },
+          ].map(({ type, label, shortcut, Icon }) => (
+            <button
+              key={type}
+              type="button"
+              className="icon-action-button icon-action-button--format"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => toggleFormat(type)}
+              aria-label={label.toLowerCase()}
+              data-tooltip={`${label} ${shortcut}`}
+            >
+              <Icon size={18} aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+
         <button
           type="button"
           className="icon-action-button icon-action-button--undo"
@@ -1405,9 +1618,19 @@ function App() {
                       </div>
                     )}
 
+                    {line.styles?.length && line.type !== "character" ? (
+                      // Bold/italic/strike can't show inside a textarea, so the styled
+                      // text is drawn underneath it. Courier keeps every style the same
+                      // width, so the two line up exactly.
+                      <div className="formatted-mirror" aria-hidden="true">
+                        <FormattedLineText line={line} />
+                      </div>
+                    ) : null}
+
                     {line.type === "parenthetical" ? (
                       <textarea
                         ref={(element) => assignInputRef(line.id, element, true)}
+                        className={line.styles?.length ? "is-formatted" : undefined}
                         value={parentheticalEditableText(line)}
                         onFocus={() => handleLineFocus(line.id)}
                         onBlur={(event) => handleLineBlur(event, line.id)}
@@ -1455,6 +1678,7 @@ function App() {
                     ) : (
                       <textarea
                         ref={(element) => assignInputRef(line.id, element, true)}
+                        className={line.styles?.length ? "is-formatted" : undefined}
                         value={editableText(line)}
                         placeholder={TYPE_BY_ID[line.type].placeholder}
                         onFocus={() => handleLineFocus(line.id)}

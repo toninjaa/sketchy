@@ -391,6 +391,20 @@ textarea {
   gap: 12px;
 }
 
+.top-bar-group {
+  display: flex;
+  gap: 8px;
+  margin-right: 8px;
+}
+
+.icon-action-button--format {
+  background: var(--surface-color);
+}
+
+.icon-action-button--format:hover {
+  background: var(--surface-strong);
+}
+
 .top-bar .icon-action-button {
   width: 44px;
   height: 44px;
@@ -815,6 +829,54 @@ textarea {
 .sheet-line--dialogue {
   width: 66.666%;
   margin-inline: auto;
+}
+
+/* Inline formatting, on screen and in the PDF. */
+.fmt-bold {
+  font-weight: 700;
+}
+
+.fmt-italic {
+  font-style: italic;
+}
+
+.fmt-strike {
+  text-decoration: line-through;
+}
+
+/* Styled copy of a formatted line, drawn under its transparent textarea at
+   exactly the same position and width. */
+.formatted-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  color: var(--text-color);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.dialogue > .formatted-mirror {
+  left: 16.667%;
+  width: 66.666%;
+}
+
+.parenthetical > .formatted-mirror {
+  left: 24%;
+  width: 52%;
+}
+
+.script-line textarea.is-formatted {
+  position: relative;
+  z-index: 1;
+  color: transparent;
+  caret-color: var(--text-color);
+}
+
+.script-line textarea.is-formatted::selection {
+  color: transparent;
+  background: rgba(255, 122, 170, 0.35);
 }
 
 .sheet-line.has-gap,
