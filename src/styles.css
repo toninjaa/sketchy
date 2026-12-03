@@ -44,44 +44,116 @@
   --button-redo-bg: #f8df62;
 }
 
+/* Focused: an old university library. Oxblood leather, green desk blotter,
+   parchment pages, brass and ink. */
 .app-shell.theme-boring {
-  --text-color: #2f241c;
-  --muted-color: #6e6254;
-  --surface-color: #f7f0e6;
-  --surface-alt: #efe4cc;
-  --surface-strong: #fcfaf7;
-  --border-color: #3d3329;
-  --accent-color: #8f8a82;
-  --accent-2: #7a7670;
-  --accent-3: #c8c1b4;
-  --accent-4: #d8d2c6;
-  --button-download-bg: #8f8a82;
-  --button-copy-bg: #c8c1b4;
-  --button-restore-bg: #d8d2c6;
-  --button-import-bg: #b8b2a8;
-  --button-new-bg: #7a7670;
-  --button-undo-bg: #d8d2c6;
-  --button-redo-bg: #c8c1b4;
-  --sidebar-bg: linear-gradient(145deg, #b8b2a8 0%, #8d867d 100%);
-  --desk-bg: linear-gradient(145deg, #d4cfc4 0%, #b7b0a5 100%);
-  --page-bg: #fcfaf7;
+  --text-color: #241c15;
+  --muted-color: #5e5143;
+  --surface-color: #f3ead6;
+  --surface-alt: #e6d8b8;
+  --surface-strong: #faf5e9;
+  --border-color: #3a2a1d;
+  --accent-color: #7a2e2a;
+  --accent-2: #3d5a45;
+  --accent-3: #b08d4a;
+  --accent-4: #d9c08a;
+  --button-new-bg: #a8b79b;
+  --button-download-bg: #c9998c;
+  --button-copy-bg: #dcc68e;
+  --button-import-bg: #a3b2c2;
+  --button-restore-bg: #c9b99a;
+  --button-undo-bg: #d6c7a6;
+  --button-redo-bg: #b9c4a9;
+  --sidebar-bg: linear-gradient(160deg, #4a1c18 0%, #2c0f0d 100%);
+  --desk-bg: linear-gradient(145deg, #4b5f4e 0%, #33463a 100%);
+  --page-bg: #fbf7ec;
   --grid-color: transparent;
-  --shadow-color: rgba(29, 21, 17, 0.24);
-  --control-shadow: 3px 3px 0 rgba(29, 21, 17, 0.24);
-  --control-shadow-hover: 4px 4px 0 rgba(29, 21, 17, 0.28);
-  --page-shadow: 8px 8px 0 rgba(29, 21, 17, 0.16), 0 10px 24px rgba(29, 21, 17, 0.12);
+  --shadow-color: rgba(36, 28, 21, 0.35);
+  --control-shadow: 3px 3px 0 rgba(36, 28, 21, 0.35);
+  --control-shadow-hover: 4px 4px 0 rgba(36, 28, 21, 0.4);
+  --page-shadow: 6px 6px 0 rgba(20, 14, 10, 0.22), 0 14px 32px rgba(10, 8, 6, 0.35);
 }
 
+/* Leather-bound book cover: fine grain and larger mottling (SVG noise)
+   over dark oxblood, a darkened edge, and a gold-tooled double border. */
 .app-shell.theme-boring .sidebar {
+  position: relative;
+  isolation: isolate;
+  background-color: #3a1613;
   background-image:
-    linear-gradient(120deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 20%, transparent 40%),
-    linear-gradient(145deg, #b8b2a8 0%, #8d867d 100%);
-  background-size: 100% 100%, auto;
-  box-shadow: inset -8px 0 0 rgba(255, 255, 255, 0.08), inset 0 0 18px rgba(0, 0, 0, 0.12);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.035' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.7 -0.15'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23m)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse at 40% 30%, rgba(120, 48, 40, 0.45) 0%, transparent 70%),
+    linear-gradient(160deg, #4a1c18 0%, #2c0f0d 100%);
+  background-size: 180px 180px, 400px 400px, 100% 100%, 100% 100%;
+  box-shadow:
+    inset 0 0 40px rgba(0, 0, 0, 0.55),
+    inset -10px 0 14px -6px rgba(0, 0, 0, 0.5);
+}
+
+.app-shell.theme-boring .sidebar::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  z-index: -1;
+  border: 1px solid rgba(201, 168, 98, 0.55);
+  border-radius: 4px;
+  outline: 1px solid rgba(201, 168, 98, 0.3);
+  outline-offset: 3px;
+  pointer-events: none;
+}
+
+.app-shell.theme-boring .brand strong {
+  color: #f1e4c4;
+}
+
+.app-shell.theme-boring .brand span {
+  color: #d9c08a;
+}
+
+.app-shell.theme-boring .note {
+  color: #e7d8b8;
+  border-top-color: rgba(217, 192, 138, 0.45);
 }
 
 .app-shell.theme-boring .desk {
-  background: linear-gradient(145deg, #d8d2c6 0%, #bdb5aa 100%);
+  background: var(--desk-bg);
+}
+
+.app-shell.theme-boring .icon-action-button[data-tooltip]:hover::after,
+.app-shell.theme-boring .new-script-button[data-tooltip]:hover::after,
+.app-shell.theme-boring .line-type-toggle[data-tooltip]:hover::after,
+.app-shell.theme-boring .line-type-menu,
+.app-shell.theme-boring .paste-box,
+.app-shell.theme-boring .desk-status {
+  color: var(--text-color);
+  background: var(--surface-color);
+  border-color: var(--border-color);
+}
+
+.app-shell.theme-boring .line-type-toggle:hover {
+  background: var(--accent-4);
+}
+
+.app-shell.theme-boring .line-type-menu-item {
+  color: var(--text-color);
+}
+
+.app-shell.theme-boring .line-type-menu-item:hover,
+.app-shell.theme-boring .line-type-menu-item.is-active {
+  background: var(--surface-alt);
+}
+
+.app-shell.theme-boring .script-line.is-active {
+  outline-color: rgba(122, 46, 42, 0.5);
+}
+
+.app-shell.theme-boring .script-line textarea.is-formatted::selection {
+  background: rgba(176, 141, 74, 0.35);
+}
+
+.app-shell.theme-boring .modal-backdrop {
+  background: rgba(30, 20, 14, 0.55);
 }
 
 * {
@@ -102,8 +174,10 @@ textarea {
 }
 
 .app-shell {
+  --sidebar-width: 132px;
+  --desk-pad-x: clamp(24px, 4vw, 56px);
   display: grid;
-  grid-template-columns: 132px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -344,7 +418,7 @@ textarea {
 .desk {
   position: relative;
   overflow: auto;
-  padding: 92px clamp(24px, 4vw, 56px) 42px;
+  padding: 92px var(--desk-pad-x) 42px;
   display: flex;
   justify-content: safe center;
   align-items: flex-start;
@@ -745,9 +819,13 @@ textarea {
   opacity: 0.55;
 }
 
+/* Center the pages on the screen, not just the area right of the sidebar:
+   a right margin of up to one sidebar width shifts them left by half of it,
+   but only as far as the spare room allows (16px allows for a scrollbar). */
 .page-stack {
   display: grid;
   gap: 44px;
+  margin-right: clamp(0px, 100vw - var(--sidebar-width) - 2 * var(--desk-pad-x) - 8.5in - 16px, var(--sidebar-width));
 }
 
 /* A real Letter page. Screen pages and printed pages both use this, and
