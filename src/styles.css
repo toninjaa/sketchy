@@ -391,6 +391,20 @@ textarea {
   gap: 12px;
 }
 
+.top-bar-group {
+  display: flex;
+  gap: 8px;
+  margin-right: 8px;
+}
+
+.icon-action-button--format {
+  background: var(--surface-color);
+}
+
+.icon-action-button--format:hover {
+  background: var(--surface-strong);
+}
+
 .top-bar .icon-action-button {
   width: 44px;
   height: 44px;
@@ -817,6 +831,54 @@ textarea {
   margin-inline: auto;
 }
 
+/* Inline formatting, on screen and in the PDF. */
+.fmt-bold {
+  font-weight: 700;
+}
+
+.fmt-italic {
+  font-style: italic;
+}
+
+.fmt-strike {
+  text-decoration: line-through;
+}
+
+/* Styled copy of a formatted line, drawn under its transparent textarea at
+   exactly the same position and width. */
+.formatted-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  color: var(--text-color);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.dialogue > .formatted-mirror {
+  left: 16.667%;
+  width: 66.666%;
+}
+
+.parenthetical > .formatted-mirror {
+  left: 24%;
+  width: 52%;
+}
+
+.script-line textarea.is-formatted {
+  position: relative;
+  z-index: 1;
+  color: transparent;
+  caret-color: var(--text-color);
+}
+
+.script-line textarea.is-formatted::selection {
+  color: transparent;
+  background: rgba(255, 122, 170, 0.35);
+}
+
 .sheet-line.has-gap,
 .script-line.has-gap {
   margin-top: 16px;
@@ -932,45 +994,18 @@ textarea {
   background: #ffe8ef;
 }
 
-.inline-completion {
-  position: absolute;
-  pointer-events: none;
-  inset: 0;
-  display: block;
-  color: transparent;
-  white-space: pre;
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  text-align: center;
-  z-index: 0;
-}
-
-.inline-completion-prefix {
-  visibility: visible;
-  display: inline-block;
-  white-space: pre;
-  color: #111;
-}
-
+/* Light ghost text for the rest of a suggested character name. */
 .inline-completion-suffix {
+  position: absolute;
+  top: 0;
+  z-index: 2;
   color: rgba(17, 17, 17, 0.35);
-  display: inline-block;
-  white-space: pre;
-  margin-left: 0;
-  position: absolute;
-}
-
-.inline-measure {
-  position: absolute;
-  visibility: hidden;
+  line-height: 16px;
   white-space: pre;
   pointer-events: none;
-  left: -9999px;
 }
 
-.character .line-input,
-.character .inline-completion {
+.character .line-input {
   text-transform: uppercase;
 }
 

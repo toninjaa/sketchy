@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X } from "lucide-react";
+import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X, Bold, Italic, Strikethrough } from "lucide-react";
 import "./styles.css";
 
 // TODO: don't autofill anything besides character
@@ -10,7 +10,7 @@ const TYPES = [
     id: "character",
     label: "Character",
     next: "dialogue",
-    placeholder: "MAYA",
+    placeholder: "CHARACTER NAME",
   },
   {
     id: "dialogue",
@@ -76,6 +76,22 @@ function editableText(line) {
 
 function parentheticalEditableText(line) {
   return `(${editableText(line)})`;
+}
+
+// Caret position at the end of a line's text: just inside the ")" for a
+// parenthetical, since its input shows the text wrapped in parentheses.
+function endCaret(type, text) {
+  return (type === "parenthetical" ? 1 : 0) + cleanStoredText(type, text).length;
+}
+
+// Keeps a parenthetical's caret/selection between its "(" and ")".
+function clampParentheticalSelection(element) {
+  const max = Math.max(1, element.value.length - 1);
+  const start = Math.min(Math.max(element.selectionStart, 1), max);
+  const end = Math.min(Math.max(element.selectionEnd, 1), max);
+  if (start !== element.selectionStart || end !== element.selectionEnd) {
+    element.setSelectionRange(start, end);
+  }
 }
 
 function parseParentheticalInput(rawValue) {
@@ -198,7 +214,7 @@ function PrintScript({ title, author, pages }) {
           )}
           {pageLines.map(({ line, gapBefore }) => (
             <div className={sheetLineClass(line, gapBefore)} key={line.id}>
-              {sheetText(line) || " "}
+              {sheetText(line) ? <FormattedLineText line={line} /> : " "}
             </div>
           ))}
         </div>
@@ -242,17 +258,202 @@ function scriptToHtml(scriptTitle, scriptAuthor, scriptLines) {
     parenthetical: "margin-left:1.44in;margin-right:1.44in;",
     dialogue: "margin-left:1in;margin-right:1in;",
   };
-  const paragraph = (text, style) => `<p style="margin:0;${font}${style}">${escapeHtml(text) || "&nbsp;"}</p>`;
+  const paragraph = (html, style) => `<p style="margin:0;${font}${style}">${html || "&nbsp;"}</p>`;
   const parts = [];
-  if (scriptTitle.trim()) parts.push(paragraph(scriptTitle.trim(), "text-align:center;font-weight:bold;"));
-  if (scriptAuthor.trim()) parts.push(paragraph(`by ${scriptAuthor.trim()}`, "text-align:center;margin-top:12pt;"));
+  if (scriptTitle.trim()) parts.push(paragraph(escapeHtml(scriptTitle.trim()), "text-align:center;font-weight:bold;"));
+  if (scriptAuthor.trim()) parts.push(paragraph(escapeHtml(`by ${scriptAuthor.trim()}`), "text-align:center;margin-top:12pt;"));
   groupBlocks(scriptLines).forEach((block) => {
     block.lines.forEach((line, lineIndex) => {
       const gap = lineIndex === 0 && parts.length > 0 ? "margin-top:12pt;" : "";
-      parts.push(paragraph(displayText(line), `${typeStyle[line.type] ?? ""}${gap}`));
+      parts.push(paragraph(formattedLineHtml(line), `${typeStyle[line.type] ?? ""}${gap}`));
     });
   });
   return `<div>${parts.join("")}</div>`;
+}
+
+// Inline formatting. A line can carry `styles`: ranges over its stored text,
+// each { start, end, type } with type "bold" | "italic" | "strike".
+const FORMAT_TYPES = ["bold", "italic", "strike"];
+
+// Merges overlapping/touching ranges of the same type and drops empty ones.
+function normalizeStyles(styles) {
+  const result = [];
+  for (const type of FORMAT_TYPES) {
+    const ranges = styles
+      .filter((range) => range.type === type && range.end > range.start)
+      .sort((a, b) => a.start - b.start);
+    for (const range of ranges) {
+      const last = result[result.length - 1];
+      if (last && last.type === type && range.start <= last.end) {
+        last.end = Math.max(last.end, range.end);
+      } else {
+        result.push({ start: range.start, end: range.end, type });
+      }
+    }
+  }
+  return result;
+}
+
+function isFormatted(styles, type, start, end) {
+  return normalizeStyles(styles).some((range) => range.type === type && range.start <= start && range.end >= end);
+}
+
+// Turns `type` on for [start, end) if any of it is unformatted, else off.
+function toggleStyleRange(styles, type, start, end) {
+  if (!isFormatted(styles, type, start, end)) {
+    return normalizeStyles([...styles, { start, end, type }]);
+  }
+  const result = [];
+  for (const range of styles) {
+    if (range.type !== type || range.end <= start || range.start >= end) {
+      result.push(range);
+      continue;
+    }
+    if (range.start < start) result.push({ ...range, end: start });
+    if (range.end > end) result.push({ ...range, start: end });
+  }
+  return normalizeStyles(result);
+}
+
+// Moves style ranges to follow a text edit. Text typed right after formatted
+// text continues the formatting, like a word processor.
+function adjustStylesForEdit(styles, oldText, newText) {
+  if (!styles?.length || oldText === newText) return styles;
+  let prefix = 0;
+  const maxPrefix = Math.min(oldText.length, newText.length);
+  while (prefix < maxPrefix && oldText[prefix] === newText[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < oldText.length - prefix &&
+    suffix < newText.length - prefix &&
+    oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const removed = oldText.length - prefix - suffix;
+  const inserted = newText.length - prefix - suffix;
+  const removedEnd = prefix + removed;
+  const delta = inserted - removed;
+
+  const moved = styles.map((range) => {
+    let start;
+    if (range.start < prefix) start = range.start;
+    else if (range.start >= removedEnd && !(range.start === prefix && removed === 0)) start = range.start + delta;
+    else if (range.start === prefix && removed === 0) start = range.start + inserted;
+    else start = prefix + inserted;
+
+    let end;
+    if (range.end < prefix) end = range.end;
+    else if (range.end === prefix && removed === 0) end = range.end + inserted;
+    else if (range.end >= removedEnd) end = range.end + delta;
+    else end = prefix + inserted;
+
+    return { ...range, start, end };
+  });
+  return normalizeStyles(moved);
+}
+
+// Splits text into runs with the formatting types active on each.
+function styledRuns(text, styles) {
+  if (!styles?.length) return [{ text, types: [] }];
+  const points = new Set([0, text.length]);
+  for (const range of styles) {
+    points.add(Math.max(0, Math.min(text.length, range.start)));
+    points.add(Math.max(0, Math.min(text.length, range.end)));
+  }
+  const sorted = [...points].sort((a, b) => a - b);
+  const runs = [];
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const [from, to] = [sorted[i], sorted[i + 1]];
+    if (from === to) continue;
+    const types = FORMAT_TYPES.filter((type) =>
+      styles.some((range) => range.type === type && range.start <= from && range.end >= to),
+    );
+    runs.push({ text: text.slice(from, to), types });
+  }
+  return runs;
+}
+
+// A line's page text with its formatting, as React elements.
+function FormattedLineText({ line }) {
+  const runs = styledRuns(editableText(line), line.styles);
+  const content = runs.map((run, index) =>
+    run.types.length ? (
+      <span key={index} className={run.types.map((type) => `fmt-${type}`).join(" ")}>
+        {run.text}
+      </span>
+    ) : (
+      run.text
+    ),
+  );
+  if (line.type === "parenthetical") return <>({content})</>;
+  return <>{content}</>;
+}
+
+// A line's display text with its formatting, as HTML (for rich-text copy).
+function formattedLineHtml(line) {
+  const tags = { bold: "strong", italic: "em", strike: "s" };
+  const text = editableText(line);
+  const html = styledRuns(text, line.styles)
+    .map((run) =>
+      run.types.reduce((inner, type) => `<${tags[type]}>${inner}</${tags[type]}>`, escapeHtml(run.text)),
+    )
+    .join("");
+  return line.type === "parenthetical" && text.trim() ? `(${html})` : html;
+}
+
+// The word around a caret, as [start, end), or null if the caret isn't in one.
+function wordAt(text, caret) {
+  let start = caret;
+  let end = caret;
+  while (start > 0 && /\S/.test(text[start - 1])) start -= 1;
+  while (end < text.length && /\S/.test(text[end])) end += 1;
+  return end > start ? [start, end] : null;
+}
+
+// Width of text in the screenplay font, for placing the ghost name suggestion.
+const SCRIPT_FONT = `${LINE_HEIGHT}px "Courier Prime", "Courier New", Courier, monospace`;
+let textMeasureContext = null;
+function scriptTextWidth(text) {
+  if (!text) return 0;
+  textMeasureContext ??= document.createElement("canvas").getContext("2d");
+  textMeasureContext.font = SCRIPT_FONT;
+  return textMeasureContext.measureText(text).width;
+}
+
+// Character names ranked for suggesting on the character line at `index`.
+// The most likely next speaker comes first: in a back-and-forth that's the
+// person who spoke before the last speaker. Then everyone else by how
+// recently they spoke, then names that only appear later in the script.
+function rankCharacterNames(scriptLines, index) {
+  const nameOf = (line) => line.text.trim().toUpperCase();
+  const recent = [];
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const line = scriptLines[i];
+    if (line.type !== "character" || !nameOf(line) || recent.includes(nameOf(line))) continue;
+    recent.push(nameOf(line));
+  }
+  const later = [];
+  for (let i = index + 1; i < scriptLines.length; i += 1) {
+    const line = scriptLines[i];
+    if (line.type !== "character" || !nameOf(line)) continue;
+    if (!recent.includes(nameOf(line)) && !later.includes(nameOf(line))) later.push(nameOf(line));
+  }
+  const [lastSpeaker, ...others] = recent;
+  return { lastSpeaker, ranked: [...others, ...(lastSpeaker ? [lastSpeaker] : []), ...later] };
+}
+
+// The name to suggest for a character line, or null. With nothing typed yet it
+// never suggests the person who just spoke.
+function suggestCharacterName(scriptLines, line) {
+  const index = scriptLines.findIndex((candidate) => candidate.id === line.id);
+  if (index < 0) return null;
+  const typed = line.text.trim().toUpperCase();
+  const { lastSpeaker, ranked } = rankCharacterNames(scriptLines, index);
+  const match = ranked.find(
+    (name) => name.startsWith(typed) && name !== typed && (typed || name !== lastSpeaker),
+  );
+  return match ?? null;
 }
 
 // Which visual row the caret is on in a wrapping textarea, and how many rows it has.
@@ -598,7 +799,9 @@ function App() {
     }
 
     const now = Date.now();
-    const structural = lines.length !== history.current.lines.length;
+    // Adding/removing a line or changing formatting is always its own step.
+    const structural = lines.length !== history.current.lines.length || history.isolateNext;
+    history.isolateNext = false;
     const startsNewStep =
       structural || now - history.lastChange > HISTORY_PAUSE_MS || now - history.burstStart > HISTORY_BURST_MS;
 
@@ -635,7 +838,8 @@ function App() {
     setLines(snapshot.lines);
     if (focusLine) {
       composingLineIdRef.current = focusLine.id;
-      editorSelectionRef.current = { id: focusLine.id, start: sheetText(focusLine).length, end: sheetText(focusLine).length };
+      const caret = endCaret(focusLine.type, focusLine.text);
+      editorSelectionRef.current = { id: focusLine.id, start: caret, end: caret };
       setActiveId(focusLine.id);
     }
     setHistoryState({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
@@ -655,75 +859,73 @@ function App() {
     applySnapshot(history.future.pop());
   }
 
-  const undoRedoRef = useRef({ undo, redo });
-  undoRedoRef.current = { undo, redo };
+  // Bold/italic/strikethrough for the selected text in the focused line. With
+  // no selection it formats the word around the caret.
+  function toggleFormat(type) {
+    const line = lines.find((candidate) => candidate.id === activeId);
+    const element = line && inputRefs.current[line.id];
+    if (!line || !element || line.type === "character" || document.activeElement !== element) return;
+    const offset = line.type === "parenthetical" ? 1 : 0;
+    const text = cleanStoredText(line.type, line.text);
+    const toTextIndex = (position) => Math.min(Math.max(position - offset, 0), text.length);
+    let start = toTextIndex(element.selectionStart);
+    let end = toTextIndex(element.selectionEnd);
+    if (start === end) {
+      const word = wordAt(text, start);
+      if (!word) return;
+      [start, end] = word;
+    }
+    const styles = toggleStyleRange(line.styles ?? [], type, start, end);
+    historyRef.current.isolateNext = true;
+    composingLineIdRef.current = line.id;
+    editorSelectionRef.current = { id: line.id, start: element.selectionStart, end: element.selectionEnd };
+    setLines((current) =>
+      current.map((candidate) =>
+        candidate.id === line.id ? { ...candidate, styles: styles.length ? styles : undefined } : candidate,
+      ),
+    );
+  }
 
-  // Cmd/Ctrl+Z undoes and Cmd/Ctrl+Shift+Z or Ctrl+Y redoes across the whole
-  // script. Inside an open modal the text box keeps its own native undo.
+  const shortcutActionsRef = useRef({ undo, redo, toggleFormat });
+  shortcutActionsRef.current = { undo, redo, toggleFormat };
+
+  // Keyboard shortcuts: Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z or Ctrl+Y redo,
+  // Cmd/Ctrl+B bold, Cmd/Ctrl+I italic, Cmd/Ctrl+Shift+X strikethrough.
+  // The formatting keys are always claimed so the browser's own shortcuts
+  // (Safari's Cmd+I emails the page) never fire. Inside a modal, text boxes
+  // keep their native undo and nothing gets formatted.
   useEffect(() => {
     function handleShortcut(event) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (event.target.closest?.(".modal-root")) return;
       const key = event.key.toLowerCase();
+      const format =
+        key === "b" && !event.shiftKey ? "bold" : key === "i" && !event.shiftKey ? "italic" : key === "x" && event.shiftKey ? "strike" : null;
+      const inModal = Boolean(event.target.closest?.(".modal-root"));
+      if (format) {
+        event.preventDefault();
+        if (!inModal) shortcutActionsRef.current.toggleFormat(format);
+        return;
+      }
+      if (inModal) return;
       if (key === "z" && !event.shiftKey) {
         event.preventDefault();
-        undoRedoRef.current.undo();
+        shortcutActionsRef.current.undo();
       } else if ((key === "z" && event.shiftKey) || key === "y") {
         event.preventDefault();
-        undoRedoRef.current.redo();
+        shortcutActionsRef.current.redo();
       }
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
-  const characterNames = useMemo(() => {
-    const names = new Set();
-    for (const line of lines) {
-      if (line.type !== "character") continue;
-      const name = line.text.trim();
-      if (name) names.add(name.toUpperCase());
-    }
-    return [...names].sort();
-  }, [lines]);
+  // Ghost-text suggestion for the active character line.
   const activeCharacterCompletion = useMemo(() => {
     if (!activeLine || activeLine.type !== "character") return null;
-    const prefix = activeLine.text.trim().toUpperCase();
-    if (!prefix) return null;
-    const matches = characterNames.filter((name) => name.startsWith(prefix) && name !== prefix);
-    if (matches.length !== 1) return null;
-    return {
-      full: matches[0],
-      suffix: matches[0].slice(prefix.length),
-    };
-  }, [activeLine, characterNames]);
-
-  const wrapperRefs = useRef({});
-  const measureFullRef = useRef(null);
-  const measurePrefixRef = useRef(null);
-  const [suffixLeft, setSuffixLeft] = useState(0);
-
-  useEffect(() => {
-    if (!activeLine || !activeCharacterCompletion || activeLine.type !== "character") {
-      setSuffixLeft(0);
-      return;
-    }
-    const wrapper = wrapperRefs.current[activeLine.id];
-    const fullEl = measureFullRef.current;
-    const prefixEl = measurePrefixRef.current;
-    if (!wrapper || !fullEl || !prefixEl) return;
-
-    // Update measurement elements
-    fullEl.textContent = (editableText(activeLine) || "") + activeCharacterCompletion.suffix;
-    prefixEl.textContent = editableText(activeLine) || "";
-
-    requestAnimationFrame(() => {
-      const wrapperRect = wrapper.getBoundingClientRect();
-      const fullWidth = fullEl.getBoundingClientRect().width;
-      const prefixWidth = prefixEl.getBoundingClientRect().width;
-      const left = Math.round(wrapperRect.width / 2 - fullWidth / 2 + prefixWidth);
-      setSuffixLeft(left);
-    });
-  }, [activeCharacterCompletion, activeLine, editableText, activeId]);
+    const full = suggestCharacterName(lines, activeLine);
+    if (!full) return null;
+    const typed = activeLine.text.trim().toUpperCase();
+    return { full, suffix: full.slice(typed.length) };
+  }, [activeLine, lines]);
 
   useEffect(() => {
     const targetId = editorSelectionRef.current?.id ?? composingLineIdRef.current ?? activeId;
@@ -740,7 +942,9 @@ function App() {
       current.map((line) => {
         if (line.id !== id) return line;
         const next = { ...line, ...patch };
-        return { ...next, text: cleanStoredText(next.type, next.text) };
+        const text = cleanStoredText(next.type, next.text);
+        const styles = adjustStylesForEdit(line.styles, cleanStoredText(line.type, line.text), text);
+        return styles?.length ? { ...next, text, styles } : { ...next, text, styles: undefined };
       }),
     );
   }
@@ -754,7 +958,8 @@ function App() {
       const next = [...current];
       next.splice(index + 1, 0, newLine);
       composingLineIdRef.current = newLine.id;
-      editorSelectionRef.current = { id: newLine.id, start: 0, end: 0 };
+      const caret = type === "parenthetical" ? 1 : 0;
+      editorSelectionRef.current = { id: newLine.id, start: caret, end: caret };
       setActiveId(newLine.id);
       return next;
     });
@@ -770,23 +975,51 @@ function App() {
     });
   }
 
+  // Backspace at the very start of a line joins it onto the end of the line
+  // above (an empty line just goes away), like a text editor. The caret lands
+  // where the two lines meet, so holding Backspace keeps deleting upward.
+  function mergeIntoPreviousLine(line) {
+    const index = lines.findIndex((candidate) => candidate.id === line.id);
+    if (index === 0) {
+      if (!line.text && lines.length > 1) removeLine(line.id);
+      return;
+    }
+    if (index < 0) return;
+
+    const previous = lines[index - 1];
+    const previousText = cleanStoredText(previous.type, previous.text);
+    const caret = (previous.type === "parenthetical" ? 1 : 0) + previousText.length;
+    const mergedText = cleanStoredText(previous.type, previousText + cleanStoredText(line.type, line.text));
+
+    composingLineIdRef.current = previous.id;
+    editorSelectionRef.current = { id: previous.id, start: caret, end: caret };
+    setOpenLineTypeMenuId(null);
+    setLines((current) =>
+      current
+        .filter((candidate) => candidate.id !== line.id)
+        .map((candidate) => {
+          if (candidate.id !== previous.id) return candidate;
+          const styles = normalizeStyles([
+            ...(previous.styles ?? []),
+            ...(line.styles ?? []).map((range) => ({
+              ...range,
+              start: range.start + previousText.length,
+              end: range.end + previousText.length,
+            })),
+          ]);
+          return { ...candidate, text: mergedText, styles: styles.length ? styles : undefined };
+        }),
+    );
+    setActiveId(previous.id);
+  }
+
   function cycleType(line) {
     const index = TYPES.findIndex((type) => type.id === line.type);
     const nextType = TYPES[(index + 1) % TYPES.length].id;
     composingLineIdRef.current = line.id;
-    editorSelectionRef.current = {
-      id: line.id,
-      start: line.text.length,
-      end: line.text.length,
-    };
+    const caret = endCaret(nextType, line.text);
+    editorSelectionRef.current = { id: line.id, start: caret, end: caret };
     updateLine(line.id, { type: nextType });
-  }
-
-  function completeCharacterName(line) {
-    const prefix = line.text.trim().toUpperCase();
-    if (!prefix) return null;
-    const matches = characterNames.filter((name) => name.startsWith(prefix) && name !== prefix);
-    return matches.length === 1 ? matches[0] : null;
   }
 
   function focusNextScriptInput() {
@@ -816,11 +1049,10 @@ function App() {
     const rawValue = event.target.value;
     const cursor = event.target.selectionStart;
     const inner = parseParentheticalInput(rawValue);
-    const wrapped = `(${inner})`;
-    let nextCursor = cursor;
-
-    if (nextCursor < 1) nextCursor = 1;
-    if (nextCursor > wrapped.length - 1) nextCursor = Math.max(1, wrapped.length - 1);
+    // Keep the caret right after what was typed: count the text before it,
+    // ignoring parentheses, then step past the "(".
+    const textBeforeCursor = rawValue.slice(0, cursor).replace(/[()]/g, "");
+    const nextCursor = 1 + Math.min(textBeforeCursor.length, inner.length);
 
     composingLineIdRef.current = line.id;
     editorSelectionRef.current = { id: line.id, start: nextCursor, end: nextCursor };
@@ -836,6 +1068,7 @@ function App() {
     if (pos === end) {
       if (event.key === "Backspace" && pos <= 1) {
         event.preventDefault();
+        mergeIntoPreviousLine(line);
         return;
       }
       if (event.key === "Delete" && pos >= length - 1) {
@@ -902,22 +1135,32 @@ function App() {
     return true;
   }
 
+  // Fills in the character name and moves to that character's dialogue: the
+  // next line if it's already dialogue or a parenthetical, else a new one.
+  function acceptCharacterName(line, name) {
+    updateLine(line.id, { text: name });
+    const index = lines.findIndex((candidate) => candidate.id === line.id);
+    const next = lines[index + 1];
+    if (next && (next.type === "dialogue" || next.type === "parenthetical")) {
+      const caret = next.type === "parenthetical" ? 1 : 0;
+      composingLineIdRef.current = next.id;
+      editorSelectionRef.current = { id: next.id, start: caret, end: caret };
+      setActiveId(next.id);
+    } else {
+      addLine(line.id, "dialogue");
+    }
+  }
+
   function handleKeyDown(event, line) {
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && moveToAdjacentLine(event, line)) {
       return;
     }
     if (event.key === "Tab") {
       event.preventDefault();
-      if (line.type === "character") {
-        const completion = completeCharacterName(line);
-        if (completion) {
-          composingLineIdRef.current = line.id;
-          editorSelectionRef.current = {
-            id: line.id,
-            start: completion.length,
-            end: completion.length,
-          };
-          updateLine(line.id, { text: completion });
+      if (line.type === "character" && !event.shiftKey) {
+        const suggestion = line.id === activeId ? activeCharacterCompletion?.full : null;
+        if (suggestion || line.text.trim()) {
+          acceptCharacterName(line, suggestion ?? line.text.trim());
           return;
         }
       }
@@ -927,9 +1170,10 @@ function App() {
       event.preventDefault();
       addLine(line.id);
     }
-    if (event.key === "Backspace" && !line.text && lines.length > 1) {
+    const element = event.target;
+    if (event.key === "Backspace" && element.selectionStart === 0 && element.selectionEnd === 0) {
       event.preventDefault();
-      removeLine(line.id);
+      mergeIntoPreviousLine(line);
     }
   }
 
@@ -1101,6 +1345,26 @@ function App() {
       </aside>
 
       <div className="top-bar">
+        <div className="top-bar-group" role="group" aria-label="Text formatting">
+          {[
+            { type: "bold", label: "Bold", shortcut: "⌘B", Icon: Bold },
+            { type: "italic", label: "Italic", shortcut: "⌘I", Icon: Italic },
+            { type: "strike", label: "Strikethrough", shortcut: "⌘⇧X", Icon: Strikethrough },
+          ].map(({ type, label, shortcut, Icon }) => (
+            <button
+              key={type}
+              type="button"
+              className="icon-action-button icon-action-button--format"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => toggleFormat(type)}
+              aria-label={label.toLowerCase()}
+              data-tooltip={`${label} ${shortcut}`}
+            >
+              <Icon size={18} aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+
         <button
           type="button"
           className="icon-action-button icon-action-button--undo"
@@ -1339,8 +1603,8 @@ function App() {
                                   composingLineIdRef.current = line.id;
                                   editorSelectionRef.current = {
                                     id: line.id,
-                                    start: line.text.length,
-                                    end: line.text.length,
+                                    start: endCaret(type.id, line.text),
+                                    end: endCaret(type.id, line.text),
                                   };
                                   updateLine(line.id, { type: type.id });
                                 }}
@@ -1354,55 +1618,67 @@ function App() {
                       </div>
                     )}
 
+                    {line.styles?.length && line.type !== "character" ? (
+                      // Bold/italic/strike can't show inside a textarea, so the styled
+                      // text is drawn underneath it. Courier keeps every style the same
+                      // width, so the two line up exactly.
+                      <div className="formatted-mirror" aria-hidden="true">
+                        <FormattedLineText line={line} />
+                      </div>
+                    ) : null}
+
                     {line.type === "parenthetical" ? (
                       <textarea
                         ref={(element) => assignInputRef(line.id, element, true)}
+                        className={line.styles?.length ? "is-formatted" : undefined}
                         value={parentheticalEditableText(line)}
                         onFocus={() => handleLineFocus(line.id)}
                         onBlur={(event) => handleLineBlur(event, line.id)}
                         onChange={(event) => handleParentheticalChange(event, line)}
                         onKeyDown={(event) => handleParentheticalKeyDown(event, line)}
+                        onSelect={(event) => clampParentheticalSelection(event.target)}
                         rows={1}
                         aria-label={TYPE_BY_ID[line.type].label}
                       />
                     ) : line.type === "character" ? (
-                      <div
-                        className="line-input-wrapper"
-                        ref={(el) => {
-                          if (el) wrapperRefs.current[line.id] = el;
-                          else delete wrapperRefs.current[line.id];
-                        }}
-                      >
-                        <input
-                          ref={(element) => assignInputRef(line.id, element)}
-                          className="line-input"
-                          type="text"
-                          value={editableText(line)}
-                          placeholder={TYPE_BY_ID[line.type].placeholder}
-                          onFocus={() => handleLineFocus(line.id)}
-                          onBlur={(event) => handleLineBlur(event, line.id)}
-                          onChange={(event) => handleLineChange(event, line)}
-                          onKeyDown={(event) => handleKeyDown(event, line)}
-                          aria-label={TYPE_BY_ID[line.type].label}
-                          autoComplete="off"
-                        />
-                        {line.id === activeId && activeCharacterCompletion ? (
-                          <div className="inline-completion" aria-hidden="true">
-                            <span className="inline-completion-prefix">{editableText(line)}</span>
-                            <span
-                              className="inline-completion-suffix"
-                              style={{ position: "absolute", left: `${suffixLeft}px`, top: "50%", transform: "translateY(-50%)" }}
-                            >
-                              {activeCharacterCompletion.suffix}
-                            </span>
-                            <span ref={measureFullRef} className="inline-measure" aria-hidden="true" />
-                            <span ref={measurePrefixRef} className="inline-measure" aria-hidden="true" />
+                      (() => {
+                        const completion = line.id === activeId ? activeCharacterCompletion : null;
+                        const typedWidth = completion ? scriptTextWidth(editableText(line)) : 0;
+                        const suffixWidth = completion ? scriptTextWidth(completion.suffix) : 0;
+                        return (
+                          <div className="line-input-wrapper">
+                            <input
+                              ref={(element) => assignInputRef(line.id, element)}
+                              className="line-input"
+                              type="text"
+                              value={editableText(line)}
+                              placeholder={completion ? "" : TYPE_BY_ID[line.type].placeholder}
+                              // Room for the suggested rest of the name, so typed text plus
+                              // suggestion sit centered where the accepted name will be.
+                              style={completion ? { paddingRight: `${suffixWidth}px` } : undefined}
+                              onFocus={() => handleLineFocus(line.id)}
+                              onBlur={(event) => handleLineBlur(event, line.id)}
+                              onChange={(event) => handleLineChange(event, line)}
+                              onKeyDown={(event) => handleKeyDown(event, line)}
+                              aria-label={TYPE_BY_ID[line.type].label}
+                              autoComplete="off"
+                            />
+                            {completion && (
+                              <span
+                                className="inline-completion-suffix"
+                                style={{ left: `calc(50% + ${(typedWidth - suffixWidth) / 2}px)` }}
+                                aria-hidden="true"
+                              >
+                                {completion.suffix}
+                              </span>
+                            )}
                           </div>
-                        ) : null}
-                      </div>
+                        );
+                      })()
                     ) : (
                       <textarea
                         ref={(element) => assignInputRef(line.id, element, true)}
+                        className={line.styles?.length ? "is-formatted" : undefined}
                         value={editableText(line)}
                         placeholder={TYPE_BY_ID[line.type].placeholder}
                         onFocus={() => handleLineFocus(line.id)}
