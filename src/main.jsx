@@ -1,6 +1,6 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, Download, FileUp, FileText, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X, Bold, Italic, Strikethrough } from "lucide-react";
+import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, CopyPlus, Download, FileUp, Menu, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X, Bold, Italic, Strikethrough } from "lucide-react";
 import "./styles.css";
 
 // TODO: don't autofill anything besides character
@@ -39,8 +39,13 @@ const TYPES = [
 ];
 
 const TYPE_BY_ID = Object.fromEntries(TYPES.map((type) => [type.id, type]));
+// Version 1 kept one script; it's read once to carry that script over.
 const STORAGE_KEY = "sketchy-script-editor-v1";
+// Every open script plus which one is showing: { activeScriptId, scripts }.
+const SCRIPTS_KEY = "sketchy-scripts-v2";
+// The last deleted script, for Restore Backup: { title, author, lines }.
 const STORAGE_BACKUP_KEY = "sketchy-script-editor-v1-backup";
+const UNTITLED = "Untitled Screenplay";
 const FAVICON_VERSION = "5";
 
 const initialLines = [];
@@ -103,6 +108,52 @@ function parseParentheticalInput(rawValue) {
 
 function createBlankLines() {
   return [{ id: crypto.randomUUID(), type: "scene-title", text: "" }];
+}
+
+function createScript(fields = {}) {
+  return { id: crypto.randomUUID(), title: UNTITLED, author: "", lines: createBlankLines(), ...fields };
+}
+
+function isStoredScript(script) {
+  return Boolean(script && typeof script.id === "string" && Array.isArray(script.lines) && script.lines.length);
+}
+
+function scriptName(script) {
+  return script.title?.trim() || UNTITLED;
+}
+
+// Saved scripts, newest format first: version 2's list, else version 1's
+// single script, else one blank script.
+function loadStoredScripts() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(SCRIPTS_KEY));
+    const scripts = Array.isArray(stored?.scripts) ? stored.scripts.filter(isStoredScript) : [];
+    if (scripts.length) {
+      const active = scripts.find((script) => script.id === stored.activeScriptId) ?? scripts[0];
+      return { scripts, active };
+    }
+  } catch {
+    // Fall through to the older format.
+  }
+  try {
+    const legacy = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (Array.isArray(legacy?.lines) && legacy.lines.length) {
+      const script = createScript({
+        title: legacy.title || UNTITLED,
+        author: typeof legacy.author === "string" ? legacy.author : "",
+        lines: legacy.lines,
+      });
+      return { scripts: [script], active: script };
+    }
+  } catch {
+    // Nothing usable saved.
+  }
+  const script = createScript();
+  return { scripts: [script], active: script };
+}
+
+function freshHistory() {
+  return { past: [], future: [], current: null, lastChange: 0, burstStart: 0, applying: false };
 }
 
 function displayText(line) {
@@ -577,15 +628,63 @@ async function extractPdfText(file) {
   return pages.join("\n\n");
 }
 
+// Sketchy's mascot: a see-through script page with a face, arms and legs,
+// waving every few seconds. Colors come from CSS (.sketchy-mascot) so it
+// suits both themes.
+function SketchyMascot({ className = "" }) {
+  const glassId = useId();
+  return (
+    <svg className={`sketchy-mascot ${className}`} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id={glassId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" className="sketchy-mascot-glass-light" />
+          <stop offset="1" className="sketchy-mascot-glass-dark" />
+        </linearGradient>
+      </defs>
+      <g className="sketchy-mascot-figure">
+        {/* Legs and feet */}
+        <path className="sketchy-mascot-limb" d="M27 45 V55 M39 45 V55" />
+        <path className="sketchy-mascot-foot" d="M23.5 56 H28 M38 56 H42.5" />
+        {/* Resting arm */}
+        <path className="sketchy-mascot-limb" d="M20 30 Q13 33 12.5 40" />
+        <circle className="sketchy-mascot-hand" cx="12.5" cy="41" r="2" />
+        {/* Waving arm */}
+        <g className="sketchy-mascot-wave">
+          <path className="sketchy-mascot-limb" d="M46 29 Q53 25 55 16" />
+          <circle className="sketchy-mascot-hand" cx="55.3" cy="14.5" r="2.3" />
+        </g>
+        {/* The see-through page; a drop shadow (CSS) gives it depth */}
+        <path
+          className="sketchy-mascot-page"
+          fill={`url(#${glassId})`}
+          d="M20 8 H38 L46 16 V44 Q46 46 44 46 H22 Q20 46 20 44 Z"
+        />
+        <path className="sketchy-mascot-shine" d="M23 12 V30" />
+        <path className="sketchy-mascot-fold" d="M38 8 V16 H46" />
+        {/* Lines of script */}
+        <path className="sketchy-mascot-text" d="M25 36 H41 M25 40 H35" />
+        {/* Face */}
+        <g className="sketchy-mascot-eyes">
+          <circle cx="28.5" cy="21.5" r="1.8" />
+          <circle cx="37" cy="21.5" r="1.8" />
+        </g>
+        <circle className="sketchy-mascot-cheek" cx="25.5" cy="25.5" r="1.7" />
+        <circle className="sketchy-mascot-cheek" cx="40" cy="25.5" r="1.7" />
+        <path className="sketchy-mascot-mouth" d="M29.5 26 Q32.75 29.5 36 26" />
+      </g>
+    </svg>
+  );
+}
+
 function App() {
-  const [title, setTitle] = useState("Untitled Screenplay");
+  const [title, setTitle] = useState(UNTITLED);
   const [author, setAuthor] = useState("");
   const [lines, setLines] = useState(initialLines);
   const [activeId, setActiveId] = useState(initialLines[0]?.id ?? null);
   const [importText, setImportText] = useState("");
   const [status, setStatus] = useState("");
   const [isImporting, setIsImporting] = useState(false);
-  // Which modal is open: null | "new-script" | "import-choice" | "import-paste".
+  // Which modal is open: null | "delete-script" | "import-choice" | "import-paste".
   const [modal, setModal] = useState(null);
   // Each modal that opens takes the next theme button color, in sidebar order.
   const [modalColorIndex, setModalColorIndex] = useState(-1);
@@ -594,13 +693,23 @@ function App() {
   const [openLineTypeMenuId, setOpenLineTypeMenuId] = useState(null);
   const [lineHeights, setLineHeights] = useState({});
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
+  // Every open script. The showing one's title, author and lines live in the
+  // editor state above; its entry here is only brought up to date when you
+  // switch away. Use liveScripts for the current version of all of them.
+  const [scripts, setScripts] = useState([]);
+  const [activeScriptId, setActiveScriptId] = useState(null);
+  const [pendingDeleteScriptId, setPendingDeleteScriptId] = useState(null);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const inputRefs = useRef({});
   const editorSelectionRef = useRef(null);
   const composingLineIdRef = useRef(null);
   const measureRef = useRef(null);
   const fileInputRef = useRef(null);
+  const deskRef = useRef(null);
   const statusTimerRef = useRef(null);
-  const historyRef = useRef({ past: [], future: [], current: null, lastChange: 0, burstStart: 0, applying: false });
+  const historyRef = useRef(freshHistory());
+  // Undo history of each script you've switched away from, by script id.
+  const historiesRef = useRef(new Map());
 
   function flashStatus(message) {
     setStatus(message);
@@ -699,51 +808,116 @@ function App() {
     document.head.append(favicon);
   }, []);
 
+  const liveScripts = useMemo(
+    () => scripts.map((script) => (script.id === activeScriptId ? { ...script, title, author, lines } : script)),
+    [scripts, activeScriptId, title, author, lines],
+  );
+
   useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (parsed.title) setTitle(parsed.title);
-        if (typeof parsed.author === "string") setAuthor(parsed.author);
-        if (Array.isArray(parsed.lines) && parsed.lines.length) {
-          setLines(parsed.lines);
-          setActiveId(parsed.lines[0].id);
-        }
-      } catch {
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    }
+    const { scripts: stored, active } = loadStoredScripts();
+    setScripts(stored);
+    showScript(active);
     setIsStorageHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!isStorageHydrated) return;
+    localStorage.setItem(SCRIPTS_KEY, JSON.stringify({ activeScriptId, scripts: liveScripts }));
+  }, [liveScripts, activeScriptId, isStorageHydrated]);
 
-    const payload = JSON.stringify({ title, author, lines });
-    const existing = localStorage.getItem(STORAGE_KEY);
-    if (existing && existing !== payload) {
-      localStorage.setItem(STORAGE_BACKUP_KEY, existing);
-    }
-    localStorage.setItem(STORAGE_KEY, payload);
-  }, [title, author, lines, isStorageHydrated]);
-
-  function applyStoredScript(raw, label) {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed.lines) || !parsed.lines.length) {
-      flashStatus(`No lines found in ${label}.`);
-      return false;
-    }
-
-    setTitle(parsed.title ?? "Untitled Screenplay");
-    setAuthor(parsed.author ?? "");
-    setLines(parsed.lines);
-    setActiveId(parsed.lines[0].id);
-    flashStatus(`Restored script from ${label}.`);
-    return true;
+  // Puts a script in the editor, with its own undo history if it has one.
+  function showScript(script, { focus = false } = {}) {
+    const savedHistory = historiesRef.current.get(script.id);
+    if (savedHistory) savedHistory.applying = true;
+    historyRef.current = savedHistory ?? freshHistory();
+    setActiveScriptId(script.id);
+    setTitle(script.title);
+    setAuthor(script.author);
+    setLines(script.lines);
+    setActiveId(script.lines[0]?.id ?? null);
+    setOpenLineTypeMenuId(null);
+    composingLineIdRef.current = focus ? script.lines[0]?.id ?? null : null;
+    editorSelectionRef.current = focus && script.lines[0] ? { id: script.lines[0].id, start: 0, end: 0 } : null;
+    setHistoryState({
+      canUndo: Boolean(savedHistory?.past.length),
+      canRedo: Boolean(savedHistory?.future.length),
+    });
+    window.scrollTo(0, 0);
+    deskRef.current?.scrollTo(0, 0);
   }
 
+  function stashCurrentHistory() {
+    if (activeScriptId) historiesRef.current.set(activeScriptId, historyRef.current);
+  }
+
+  function switchToScript(id) {
+    setIsMenuOpen(false);
+    if (id === activeScriptId) return;
+    const target = liveScripts.find((script) => script.id === id);
+    if (!target) return;
+    stashCurrentHistory();
+    setScripts(liveScripts);
+    showScript(target);
+  }
+
+  // Adds a script as a new tab, after the current one or at the end, and shows it.
+  function openNewScript(fields, { afterCurrent = false } = {}) {
+    const script = createScript(fields);
+    const index = liveScripts.findIndex((candidate) => candidate.id === activeScriptId);
+    const next = [...liveScripts];
+    next.splice(afterCurrent && index >= 0 ? index + 1 : next.length, 0, script);
+    stashCurrentHistory();
+    setScripts(next);
+    showScript(script, { focus: !fields });
+    setIsMenuOpen(false);
+    return script;
+  }
+
+  // A copy of the current draft, next to it, to try a different version.
+  function duplicateScript() {
+    openNewScript(
+      {
+        title: `${title.trim() || UNTITLED} (Copy)`,
+        author,
+        lines: lines.map((line) => ({ ...line, id: crypto.randomUUID() })),
+      },
+      { afterCurrent: true },
+    );
+    flashStatus("Duplicated the script.");
+  }
+
+  function askToDeleteScript(id) {
+    setIsMenuOpen(false);
+    setPendingDeleteScriptId(id);
+    openModal("delete-script");
+  }
+
+  // Deletes a script, keeping it as the backup. Deleting the last one leaves a
+  // blank script so there's always something to write in.
+  function deleteScript(id) {
+    const index = liveScripts.findIndex((script) => script.id === id);
+    if (index < 0) return;
+    const doomed = liveScripts[index];
+    localStorage.setItem(
+      STORAGE_BACKUP_KEY,
+      JSON.stringify({ title: doomed.title, author: doomed.author, lines: doomed.lines }),
+    );
+    historiesRef.current.delete(id);
+    const remaining = liveScripts.filter((script) => script.id !== id);
+    if (!remaining.length) {
+      const blank = createScript();
+      setScripts([blank]);
+      showScript(blank);
+    } else {
+      setScripts(remaining);
+      if (id === activeScriptId) showScript(remaining[Math.max(0, index - 1)]);
+    }
+    flashStatus(`Deleted "${scriptName(doomed)}". Restore Backup brings it back.`);
+  }
+
+  // Opens the last deleted script again, in a new tab.
   function restoreBackupScript() {
+    setIsMenuOpen(false);
     const backup = localStorage.getItem(STORAGE_BACKUP_KEY);
     if (!backup) {
       flashStatus("No backup found in this browser.");
@@ -751,7 +925,17 @@ function App() {
     }
 
     try {
-      applyStoredScript(backup, "backup");
+      const parsed = JSON.parse(backup);
+      if (!Array.isArray(parsed.lines) || !parsed.lines.length) {
+        flashStatus("No lines found in backup.");
+        return;
+      }
+      const script = openNewScript({
+        title: parsed.title ?? UNTITLED,
+        author: parsed.author ?? "",
+        lines: parsed.lines,
+      });
+      flashStatus(`Restored "${scriptName(script)}" in a new tab.`);
     } catch {
       flashStatus("Backup data is corrupted.");
     }
@@ -918,6 +1102,24 @@ function App() {
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
+  // How far a Letter page must shrink to fit across the desk. The tablet
+  // layout zooms the pages by this (styles.css); zoom leaves offsetHeight,
+  // clientWidth and scrollHeight in page units, so pagination is unaffected.
+  useEffect(() => {
+    const desk = deskRef.current;
+    if (!desk) return undefined;
+    const pageWidth = 8.5 * 96;
+    const fit = () => {
+      const style = getComputedStyle(desk);
+      const available = desk.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      desk.style.setProperty("--page-zoom", String(Math.min(1, available / pageWidth)));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(desk);
+    return () => observer.disconnect();
+  }, []);
+
   // Ghost-text suggestion for the active character line.
   const activeCharacterCompletion = useMemo(() => {
     if (!activeLine || activeLine.type !== "character") return null;
@@ -973,6 +1175,28 @@ function App() {
       setActiveId(next[Math.max(0, index - 1)].id);
       return next;
     });
+  }
+
+  // The X beside the active line deletes the whole line and puts the caret at
+  // the end of the line above (or the one below, for the first line). The only
+  // line left in a script is cleared instead.
+  function deleteLine(line) {
+    const index = lines.findIndex((candidate) => candidate.id === line.id);
+    if (index < 0) return;
+    setOpenLineTypeMenuId(null);
+    if (lines.length === 1) {
+      const caret = endCaret(line.type, "");
+      composingLineIdRef.current = line.id;
+      editorSelectionRef.current = { id: line.id, start: caret, end: caret };
+      setLines([{ ...line, text: "", styles: undefined }]);
+      return;
+    }
+    const target = lines[index > 0 ? index - 1 : 1];
+    const caret = endCaret(target.type, target.text);
+    composingLineIdRef.current = target.id;
+    editorSelectionRef.current = { id: target.id, start: caret, end: caret };
+    setLines((current) => current.filter((candidate) => candidate.id !== line.id));
+    setActiveId(target.id);
   }
 
   // Backspace at the very start of a line joins it onto the end of the line
@@ -1093,22 +1317,6 @@ function App() {
     handleKeyDown(event, line);
   }
 
-  function startNewScript() {
-    const existing = localStorage.getItem(STORAGE_KEY);
-    if (existing) {
-      localStorage.setItem(STORAGE_BACKUP_KEY, existing);
-    }
-    localStorage.removeItem(STORAGE_KEY);
-    const blankLines = createBlankLines();
-    setTitle("Untitled Screenplay");
-    setAuthor("");
-    setLines(blankLines);
-    setActiveId(blankLines[0].id);
-    setImportText("");
-    setStatus("");
-    closeModal();
-  }
-
   // Up/Down on the first/last visual row of a line moves to the previous/next
   // line, like moving between lines in a text editor.
   function moveToAdjacentLine(event, line) {
@@ -1157,6 +1365,13 @@ function App() {
     }
     if (event.key === "Tab") {
       event.preventDefault();
+      cycleType(line);
+      return;
+    }
+    if (event.key === "Enter" && line.type !== "parenthetical") {
+      event.preventDefault();
+      // On a character line Enter takes the suggested name (or what was typed)
+      // and moves on to that character's dialogue.
       if (line.type === "character" && !event.shiftKey) {
         const suggestion = line.id === activeId ? activeCharacterCompletion?.full : null;
         if (suggestion || line.text.trim()) {
@@ -1164,11 +1379,8 @@ function App() {
           return;
         }
       }
-      cycleType(line);
-    }
-    if (event.key === "Enter" && line.type !== "parenthetical") {
-      event.preventDefault();
       addLine(line.id);
+      return;
     }
     const element = event.target;
     if (event.key === "Backspace" && element.selectionStart === 0 && element.selectionEnd === 0) {
@@ -1179,6 +1391,7 @@ function App() {
 
   function downloadPdf() {
     setOpenLineTypeMenuId(null);
+    setIsMenuOpen(false);
     document.title = `${title || "screenplay"}.pdf`;
     window.print();
     document.title = "Script Editor";
@@ -1187,6 +1400,7 @@ function App() {
   // Copies rich text (screenplay layout for docs and word processors) plus a
   // plain-text version with one element per line for everything else.
   async function copyScriptToClipboard() {
+    setIsMenuOpen(false);
     const text = scriptToPlainText(title, author, lines);
     const html = scriptToHtml(title, author, lines);
 
@@ -1207,17 +1421,17 @@ function App() {
     }
   }
 
-  function applyImportedText(rawText, label = "text") {
+  // Imported scripts open in a new tab, named after the file if there is one.
+  function applyImportedText(rawText, label = "text", importTitle = UNTITLED) {
     const parsed = parseScriptText(rawText);
     if (!parsed.length) {
       flashStatus(`No editable text found in that ${label}.`);
       return false;
     }
 
-    setLines(parsed);
-    setActiveId(parsed[0].id);
+    openNewScript({ title: importTitle, lines: parsed });
     setImportText("");
-    flashStatus(`Imported ${parsed.length} lines from ${label}.`);
+    flashStatus(`Imported ${parsed.length} lines from ${label} into a new tab.`);
     return true;
   }
 
@@ -1236,7 +1450,7 @@ function App() {
     try {
       const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
       const rawText = isPdf ? await extractPdfText(file) : await file.text();
-      applyImportedText(rawText, file.name);
+      applyImportedText(rawText, file.name, file.name.replace(/\.[^.]+$/, "") || UNTITLED);
     } catch (error) {
       flashStatus(`Could not import ${file.name}. ${error.message}`);
     } finally {
@@ -1271,13 +1485,44 @@ function App() {
     );
   }
 
+  // The theme switch, in the top bar and in the phone menu. Each copy needs
+  // its own radio group name.
+  function renderThemeToggle(name) {
+    return (
+      <div className="theme-toggle" role="radiogroup" aria-label="Theme selection">
+        {[
+          { id: "fun", label: "Fun" },
+          { id: "boring", label: "Focused" },
+        ].map((option) => (
+          <label key={option.id} className={`theme-option ${theme === option.id ? "is-active" : ""}`}>
+            <input
+              type="radio"
+              name={name}
+              value={option.id}
+              checked={theme === option.id}
+              onChange={() => setTheme(option.id)}
+            />
+            <span>{option.label}</span>
+          </label>
+        ))}
+      </div>
+    );
+  }
+
+  // Keeps focus (and the selection) in the script when a toolbar button is pressed.
+  const keepEditorFocus = (event) => event.preventDefault();
+
+  const formatButtons = [
+    { type: "bold", label: "Bold", shortcut: "⌘B", Icon: Bold },
+    { type: "italic", label: "Italic", shortcut: "⌘I", Icon: Italic },
+    { type: "strike", label: "Strikethrough", shortcut: "⌘⇧X", Icon: Strikethrough },
+  ];
+
   return (
     <main className={`app-shell theme-${theme}`}>
       <aside className="sidebar" aria-label="Editor sidebar">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <FileText size={20} />
-          </div>
+          <SketchyMascot className="brand-mascot" />
           <div>
             <strong>Sketchy</strong>
             <span>Screenplay editor</span>
@@ -1289,7 +1534,7 @@ function App() {
             <button
               type="button"
               className="new-script-button"
-              onClick={() => openModal("new-script")}
+              onClick={() => openNewScript()}
               aria-label="New script"
               data-tooltip="New Script"
             >
@@ -1338,78 +1583,51 @@ function App() {
           </div>
         </div>
 
-        <div className="note">
-          Auto-saved in this browser. A database becomes useful for multiple scripts, sync,
-          collaboration, accounts, backups, or cross-device access.
-        </div>
       </aside>
 
       <div className="top-bar">
-        <div className="top-bar-group" role="group" aria-label="Text formatting">
-          {[
-            { type: "bold", label: "Bold", shortcut: "⌘B", Icon: Bold },
-            { type: "italic", label: "Italic", shortcut: "⌘I", Icon: Italic },
-            { type: "strike", label: "Strikethrough", shortcut: "⌘⇧X", Icon: Strikethrough },
-          ].map(({ type, label, shortcut, Icon }) => (
-            <button
-              key={type}
-              type="button"
-              className="icon-action-button icon-action-button--format"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => toggleFormat(type)}
-              aria-label={label.toLowerCase()}
-              data-tooltip={`${label} ${shortcut}`}
-            >
-              <Icon size={18} aria-hidden="true" />
-            </button>
-          ))}
+        <div className="top-bar-tools">
+          <div className="top-bar-group" role="group" aria-label="Text formatting">
+            {formatButtons.map(({ type, label, shortcut, Icon }) => (
+              <button
+                key={type}
+                type="button"
+                className="icon-action-button icon-action-button--format"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => toggleFormat(type)}
+                aria-label={label.toLowerCase()}
+                data-tooltip={`${label} ${shortcut}`}
+              >
+                <Icon size={18} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="icon-action-button icon-action-button--undo"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={undo}
+            disabled={!historyState.canUndo}
+            aria-label="undo"
+            data-tooltip="Undo"
+          >
+            <Undo2 size={18} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-action-button icon-action-button--redo"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={redo}
+            disabled={!historyState.canRedo}
+            aria-label="redo"
+            data-tooltip="Redo"
+          >
+            <Redo2 size={18} aria-hidden="true" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          className="icon-action-button icon-action-button--undo"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={undo}
-          disabled={!historyState.canUndo}
-          aria-label="undo"
-          data-tooltip="Undo"
-        >
-          <Undo2 size={18} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className="icon-action-button icon-action-button--redo"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={redo}
-          disabled={!historyState.canRedo}
-          aria-label="redo"
-          data-tooltip="Redo"
-        >
-          <Redo2 size={18} aria-hidden="true" />
-        </button>
-
-        <div className="theme-toggle" role="radiogroup" aria-label="Theme selection">
-          <label className={`theme-option ${theme === "fun" ? "is-active" : ""}`}>
-            <input
-              type="radio"
-              name="theme"
-              value="fun"
-              checked={theme === "fun"}
-              onChange={() => setTheme("fun")}
-            />
-            <span>Fun</span>
-          </label>
-          <label className={`theme-option ${theme === "boring" ? "is-active" : ""}`}>
-            <input
-              type="radio"
-              name="theme"
-              value="boring"
-              checked={theme === "boring"}
-              onChange={() => setTheme("boring")}
-            />
-            <span>Focused</span>
-          </label>
-        </div>
+        {renderThemeToggle("theme")}
       </div>
 
       {status && (
@@ -1429,7 +1647,7 @@ function App() {
         aria-hidden="true"
       />
 
-      <section className="desk">
+      <section className="desk" ref={deskRef}>
         {modal === "import-choice" &&
           renderModal(
             "import-choice-title",
@@ -1437,7 +1655,7 @@ function App() {
               <h2 id="import-choice-title" className="modal-title">
                 Upload A Script
               </h2>
-              <p className="modal-copy">Paste script text, or upload a script file. This replaces the current script.</p>
+              <p className="modal-copy">Paste script text, or upload a script file. It opens as a new script.</p>
 
               <div className="modal-choice-grid">
                 <button type="button" className="modal-choice" onClick={() => openModal("import-paste")}>
@@ -1489,20 +1707,27 @@ function App() {
             </>,
           )}
 
-        {modal === "new-script" &&
+        {modal === "delete-script" &&
           renderModal(
-            "new-script-title",
+            "delete-script-title",
             <>
-              <h2 id="new-script-title" className="modal-title">
-                Start A New Script?
+              <h2 id="delete-script-title" className="modal-title">
+                Delete This Script?
               </h2>
               <p className="modal-copy">
-                Creating a new script will delete the current script. Please make sure to export it first
-                if you want to keep it.
+                "{scriptName(liveScripts.find((script) => script.id === pendingDeleteScriptId) ?? { title })}" will be
+                removed from this browser. Restore Backup brings back the last script you deleted.
               </p>
               <div className="modal-actions">
-                <button type="button" className="modal-button modal-button-primary" onClick={startNewScript}>
-                  Delete And Start New Script
+                <button
+                  type="button"
+                  className="modal-button modal-button-primary"
+                  onClick={() => {
+                    deleteScript(pendingDeleteScriptId);
+                    closeModal();
+                  }}
+                >
+                  Delete Script
                 </button>
                 <button type="button" className="modal-button" onClick={closeModal}>
                   Cancel
@@ -1583,9 +1808,20 @@ function App() {
                             setOpenLineTypeMenuId((current) => (current === line.id ? null : line.id));
                           }}
                           aria-label="Change line type"
-                          data-tooltip="Change Line Type"
                         >
                           <ChevronDown size={14} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="line-type-toggle line-delete-button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            deleteLine(line);
+                          }}
+                          aria-label="Delete line"
+                        >
+                          <X size={14} aria-hidden="true" />
                         </button>
 
                         {openLineTypeMenuId === line.id && (
@@ -1696,6 +1932,165 @@ function App() {
           ))}
         </div>
       </section>
+
+      <nav className="script-tabs" aria-label="Scripts">
+        <div className="script-tab-list" role="tablist">
+          {liveScripts.map((script) => (
+            <div key={script.id} className={`script-tab ${script.id === activeScriptId ? "is-active" : ""}`}>
+              <button
+                type="button"
+                className="script-tab-name"
+                role="tab"
+                aria-selected={script.id === activeScriptId}
+                onClick={() => switchToScript(script.id)}
+                title={scriptName(script)}
+              >
+                {scriptName(script)}
+              </button>
+              <button
+                type="button"
+                className="script-tab-close"
+                onClick={() => askToDeleteScript(script.id)}
+                aria-label={`Delete ${scriptName(script)}`}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="script-tab-actions">
+          <button type="button" className="script-tab-action" onClick={() => openNewScript()}>
+            <Plus size={15} aria-hidden="true" />
+            New
+          </button>
+          <button type="button" className="script-tab-action" onClick={duplicateScript}>
+            <CopyPlus size={15} aria-hidden="true" />
+            Duplicate
+          </button>
+        </div>
+      </nav>
+
+      {/* Phones: everything lives in one menu at the top right. */}
+      <div className="mobile-menu">
+        <button
+          type="button"
+          className="mobile-menu-button"
+          onMouseDown={keepEditorFocus}
+          onClick={() => setIsMenuOpen((open) => !open)}
+          aria-label={isMenuOpen ? "Close menu" : "Open menu"}
+          aria-expanded={isMenuOpen}
+        >
+          {isMenuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+        </button>
+
+        {isMenuOpen && (
+          <>
+            <button
+              type="button"
+              className="mobile-menu-backdrop"
+              onMouseDown={keepEditorFocus}
+              onClick={() => setIsMenuOpen(false)}
+              aria-label="Close menu"
+            />
+            <nav className="mobile-menu-panel" aria-label="Menu">
+              <div className="mobile-menu-row" role="group" aria-label="Editing">
+                {formatButtons.map(({ type, label, Icon }) => (
+                  <button
+                    key={type}
+                    type="button"
+                    className="icon-action-button icon-action-button--format"
+                    onMouseDown={keepEditorFocus}
+                    onClick={() => toggleFormat(type)}
+                    aria-label={label.toLowerCase()}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="icon-action-button icon-action-button--undo"
+                  onMouseDown={keepEditorFocus}
+                  onClick={undo}
+                  disabled={!historyState.canUndo}
+                  aria-label="undo"
+                >
+                  <Undo2 size={18} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-action-button icon-action-button--redo"
+                  onMouseDown={keepEditorFocus}
+                  onClick={redo}
+                  disabled={!historyState.canRedo}
+                  aria-label="redo"
+                >
+                  <Redo2 size={18} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="mobile-menu-section">
+                {[
+                  { label: "New Script", Icon: Plus, onClick: () => openNewScript(), tone: "new" },
+                  { label: "Duplicate Script", Icon: CopyPlus, onClick: duplicateScript, tone: "new" },
+                  { label: "Download PDF", Icon: Download, onClick: downloadPdf, tone: "download" },
+                  { label: "Copy Script", Icon: Copy, onClick: copyScriptToClipboard, tone: "copy" },
+                  {
+                    label: "Upload Script",
+                    Icon: FilePlus2,
+                    onClick: () => {
+                      setIsMenuOpen(false);
+                      openModal("import-choice");
+                    },
+                    tone: "import",
+                  },
+                  { label: "Restore Backup", Icon: RefreshCw, onClick: restoreBackupScript, tone: "restore" },
+                ].map(({ label, Icon, onClick, tone }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className={`mobile-menu-item mobile-menu-item--${tone}`}
+                    onClick={onClick}
+                  >
+                    <span className="mobile-menu-item-icon">
+                      <Icon size={16} aria-hidden="true" />
+                    </span>
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mobile-menu-section">
+                <div className="mobile-menu-heading">Scripts</div>
+                {liveScripts.map((script) => (
+                  <div
+                    key={script.id}
+                    className={`mobile-menu-script ${script.id === activeScriptId ? "is-active" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className="mobile-menu-script-name"
+                      aria-current={script.id === activeScriptId ? "true" : undefined}
+                      onClick={() => switchToScript(script.id)}
+                    >
+                      {scriptName(script)}
+                    </button>
+                    <button
+                      type="button"
+                      className="script-tab-close"
+                      onClick={() => askToDeleteScript(script.id)}
+                      aria-label={`Delete ${scriptName(script)}`}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {renderThemeToggle("theme-mobile")}
+            </nav>
+          </>
+        )}
+      </div>
 
       <PrintScript title={title} author={author} pages={pages} />
     </main>
