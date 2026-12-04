@@ -1135,6 +1135,10 @@ textarea {
   min-width: 0;
 }
 
+.script-line .dual-cell {
+  cursor: text;
+}
+
 .dual-cell--leftName {
   grid-area: 1 / 1;
 }

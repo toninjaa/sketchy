@@ -2186,7 +2186,18 @@ function App() {
 
   function handleDualBlur(event, key) {
     handleLineBlur(event, key);
+    // Moving to another box sets the new one on focus. Changing state here
+    // would re-render before focus moves and pull it back to this box.
+    if (event.relatedTarget?.closest?.(".script-line")) return;
     setActiveDualField((current) => (current === key ? null : current));
+  }
+
+  // A click in a box's blank space (under the shorter speech, or around a
+  // name) puts the caret at the end of that box.
+  function handleDualCellMouseDown(event, line, field) {
+    if (event.button !== 0 || event.target !== event.currentTarget) return;
+    event.preventDefault();
+    focusDualField(line, field);
   }
 
   function setDualValue(lineId, field, value) {
@@ -2539,7 +2550,11 @@ function App() {
       const typedWidth = completion ? scriptTextWidth(props.value) : 0;
       const suffixWidth = completion ? scriptTextWidth(completion.suffix) : 0;
       return (
-        <div className={`dual-cell dual-cell--${field}`} key={field}>
+        <div
+          className={`dual-cell dual-cell--${field}`}
+          key={field}
+          onMouseDown={(event) => handleDualCellMouseDown(event, line, field)}
+        >
           <input
             {...props}
             ref={(element) => {
@@ -2567,7 +2582,11 @@ function App() {
     }
     const formatted = sides[side].styles?.length;
     return (
-      <div className={`dual-cell dual-cell--${field}`} key={field}>
+      <div
+        className={`dual-cell dual-cell--${field}`}
+        key={field}
+        onMouseDown={(event) => handleDualCellMouseDown(event, line, field)}
+      >
         {formatted ? (
           <div className="formatted-mirror" aria-hidden="true">
             <FormattedLineText line={dualSpeechLine(sides[side])} />
