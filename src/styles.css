@@ -23,7 +23,9 @@
   --button-new-bg: #8ce7c5;
   --button-undo-bg: #ffb7d1;
   --button-redo-bg: #f8df62;
+  /* The sidebar/header and the script tabs share this background. */
   --sidebar-bg: radial-gradient(circle at 22px 24px, rgba(255, 255, 255, 0.65) 0 4px, transparent 5px), linear-gradient(145deg, #ffb7d1 0%, #f8df62 48%, #76d7cf 100%);
+  --sidebar-bg-size: 42px 42px, auto;
   --desk-bg: #bfece7;
   --page-bg: #fffdf7;
   --grid-color: rgba(37, 29, 43, 0.08);
@@ -64,7 +66,14 @@
   --button-restore-bg: #c9b99a;
   --button-undo-bg: #d6c7a6;
   --button-redo-bg: #b9c4a9;
-  --sidebar-bg: linear-gradient(160deg, #4a1c18 0%, #2c0f0d 100%);
+  /* Leather-bound book cover: fine grain and larger mottling (SVG noise)
+     over dark oxblood. */
+  --sidebar-bg:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.035' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.7 -0.15'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23m)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse at 40% 30%, rgba(120, 48, 40, 0.45) 0%, transparent 70%),
+    linear-gradient(160deg, #4a1c18 0%, #2c0f0d 100%);
+  --sidebar-bg-size: 180px 180px, 400px 400px, 100% 100%, 100% 100%;
   --desk-bg: linear-gradient(145deg, #4b5f4e 0%, #33463a 100%);
   --page-bg: #fbf7ec;
   --grid-color: transparent;
@@ -74,18 +83,10 @@
   --page-shadow: 6px 6px 0 rgba(20, 14, 10, 0.22), 0 14px 32px rgba(10, 8, 6, 0.35);
 }
 
-/* Leather-bound book cover: fine grain and larger mottling (SVG noise)
-   over dark oxblood, a darkened edge, and a gold-tooled double border. */
+/* The leather cover gets a darkened edge and a gold-tooled double border. */
 .app-shell.theme-boring .sidebar {
   position: relative;
   isolation: isolate;
-  background-color: #3a1613;
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.035' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.7 -0.15'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23m)'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 40% 30%, rgba(120, 48, 40, 0.45) 0%, transparent 70%),
-    linear-gradient(160deg, #4a1c18 0%, #2c0f0d 100%);
-  background-size: 180px 180px, 400px 400px, 100% 100%, 100% 100%;
   box-shadow:
     inset 0 0 40px rgba(0, 0, 0, 0.55),
     inset -10px 0 14px -6px rgba(0, 0, 0, 0.5);
@@ -111,18 +112,12 @@
   color: #d9c08a;
 }
 
-.app-shell.theme-boring .note {
-  color: #e7d8b8;
-  border-top-color: rgba(217, 192, 138, 0.45);
-}
-
 .app-shell.theme-boring .desk {
   background: var(--desk-bg);
 }
 
 .app-shell.theme-boring .icon-action-button[data-tooltip]:hover::after,
 .app-shell.theme-boring .new-script-button[data-tooltip]:hover::after,
-.app-shell.theme-boring .line-type-toggle[data-tooltip]:hover::after,
 .app-shell.theme-boring .line-type-menu,
 .app-shell.theme-boring .paste-box,
 .app-shell.theme-boring .desk-status {
@@ -184,11 +179,11 @@ textarea {
 .sidebar {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   padding: 18px 12px;
   color: var(--text-color);
   background: var(--sidebar-bg);
-  background-size: 42px 42px, auto;
+  background-size: var(--sidebar-bg-size);
   border-right: 3px solid var(--border-color);
   box-shadow: inset -7px 0 0 rgba(255, 255, 255, 0.35);
 }
@@ -201,18 +196,158 @@ textarea {
   margin-bottom: 14px;
 }
 
-.brand-mark {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  color: var(--text-color);
-  background: var(--surface-color);
-  border: 3px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: var(--control-shadow);
-  transform: rotate(-5deg);
+/* The mascot: outline in the text color, a see-through page body. */
+.sketchy-mascot {
+  --mascot-ink: var(--text-color);
+  --mascot-glass-light: rgba(255, 255, 255, 0.85);
+  --mascot-glass-dark: rgba(255, 255, 255, 0.3);
+  --mascot-cheek: #ff7aaa;
+  display: block;
+  overflow: visible;
 }
+
+/* On the dark leather: clear amber glass, so the leather shows through
+   instead of a milky fill. */
+.app-shell.theme-boring .sketchy-mascot {
+  --mascot-ink: #f1e4c4;
+  --mascot-glass-light: rgba(232, 200, 130, 0.28);
+  --mascot-glass-dark: rgba(201, 168, 98, 0.04);
+  --mascot-cheek: #c98a62;
+}
+
+.sketchy-mascot-glass-light {
+  stop-color: var(--mascot-glass-light);
+}
+
+.sketchy-mascot-glass-dark {
+  stop-color: var(--mascot-glass-dark);
+}
+
+.sketchy-mascot-page,
+.sketchy-mascot-fold,
+.sketchy-mascot-limb,
+.sketchy-mascot-foot,
+.sketchy-mascot-mouth,
+.sketchy-mascot-text,
+.sketchy-mascot-shine {
+  stroke: var(--mascot-ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Everything but the page body (filled with its gradient) is just a line. */
+.sketchy-mascot-fold,
+.sketchy-mascot-limb,
+.sketchy-mascot-foot,
+.sketchy-mascot-mouth,
+.sketchy-mascot-text,
+.sketchy-mascot-shine {
+  fill: none;
+}
+
+.sketchy-mascot-page {
+  stroke-width: 2.4;
+}
+
+.sketchy-mascot-fold,
+.sketchy-mascot-limb {
+  stroke-width: 2.4;
+}
+
+.sketchy-mascot-foot {
+  stroke-width: 3.4;
+}
+
+.sketchy-mascot-mouth {
+  stroke-width: 1.8;
+}
+
+.sketchy-mascot-text {
+  stroke-width: 1.6;
+  opacity: 0.35;
+}
+
+/* A soft highlight down the left edge, like light on glass. */
+.sketchy-mascot-shine {
+  stroke: #fff;
+  stroke-width: 1.6;
+  opacity: 0.8;
+}
+
+.app-shell.theme-boring .sketchy-mascot-shine {
+  opacity: 0.25;
+}
+
+.sketchy-mascot-hand,
+.sketchy-mascot-eyes {
+  fill: var(--mascot-ink);
+}
+
+.sketchy-mascot-cheek {
+  fill: var(--mascot-cheek);
+  opacity: 0.6;
+}
+
+/* Waves a few times, then rests, and now and then blinks. */
+.sketchy-mascot-wave {
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+  animation: mascot-wave 4s ease-in-out infinite;
+}
+
+.sketchy-mascot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-blink 5s infinite;
+}
+
+@keyframes mascot-wave {
+  0%,
+  45%,
+  100% {
+    transform: rotate(0deg);
+  }
+  9%,
+  27% {
+    transform: rotate(-22deg);
+  }
+  18%,
+  36% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes mascot-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sketchy-mascot-wave,
+  .sketchy-mascot-eyes {
+    animation: none;
+  }
+}
+
+.brand-mascot {
+  width: 64px;
+  height: 64px;
+  filter: drop-shadow(2px 3px 0 color-mix(in srgb, var(--mascot-ink) 22%, transparent))
+    drop-shadow(0 4px 6px rgba(0, 0, 0, 0.18));
+}
+
+/* A light ink would cast a light shadow, which reads as a second, ghostly
+   mascot behind the first; on leather the shadow is dark instead. */
+.app-shell.theme-boring .brand-mascot {
+  filter: drop-shadow(1px 2px 0 rgba(0, 0, 0, 0.5)) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.4));
+}
+
 
 .brand strong,
 .brand span {
@@ -405,20 +540,11 @@ textarea {
   gap: 12px;
 }
 
-.note {
-  margin-top: auto;
-  padding-top: 12px;
-  color: #44364c;
-  border-top: 2px dashed rgba(37, 29, 43, 0.38);
-  font-size: 0.72rem;
-  line-height: 1.35;
-  text-align: center;
-}
-
 .desk {
   position: relative;
   overflow: auto;
-  padding: 92px var(--desk-pad-x) 42px;
+  /* The bottom padding leaves room for the script tabs. */
+  padding: 92px var(--desk-pad-x) 96px;
   display: flex;
   justify-content: safe center;
   align-items: flex-start;
@@ -460,6 +586,12 @@ textarea {
   top: 16px;
   right: 16px;
   z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.top-bar-tools {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -579,8 +711,7 @@ textarea {
 }
 
 .icon-action-button[data-tooltip]:hover::after,
-.new-script-button[data-tooltip]:hover::after,
-.line-type-toggle[data-tooltip]:hover::after {
+.new-script-button[data-tooltip]:hover::after {
   content: attr(data-tooltip);
   position: absolute;
   top: 50%;
@@ -1012,8 +1143,10 @@ textarea {
 .line-type-menu-wrap {
   position: absolute;
   top: 50%;
-  right: -44px;
+  left: calc(100% + 16px);
   z-index: 3;
+  display: flex;
+  gap: 6px;
   transform: translateY(-50%);
 }
 
@@ -1042,10 +1175,15 @@ textarea {
   background: #fff0a7;
 }
 
+.line-delete-button:hover {
+  background: #ffd6dc;
+}
+
 .line-type-menu {
   position: absolute;
   top: calc(100% + 4px);
-  right: 0;
+  /* Right-aligned under the type toggle, not the delete button beside it. */
+  right: 34px;
   display: grid;
   min-width: 168px;
   padding: 6px;
@@ -1126,30 +1264,455 @@ textarea {
   outline-offset: 4px;
 }
 
-@media (max-width: 820px) {
+/* Script tabs along the bottom: one per script, plus New and Duplicate. */
+.script-tabs {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: var(--sidebar-width);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--sidebar-bg);
+  background-size: var(--sidebar-bg-size);
+  border-top: 3px solid var(--border-color);
+  box-shadow: inset 0 5px 0 rgba(255, 255, 255, 0.35);
+}
+
+.app-shell.theme-boring .script-tabs {
+  box-shadow:
+    inset 0 0 40px rgba(0, 0, 0, 0.55),
+    inset 0 10px 14px -6px rgba(0, 0, 0, 0.5);
+}
+
+.script-tab-list {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.script-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 220px;
+  color: var(--text-color);
+  background: var(--surface-alt);
+  border: 2px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.script-tab.is-active {
+  background: var(--accent-4);
+  box-shadow: 2px 2px 0 var(--shadow-color);
+}
+
+.script-tab-name {
+  overflow: hidden;
+  min-width: 0;
+  padding: 6px 4px 6px 10px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.script-tab.is-active .script-tab-name {
+  font-weight: 800;
+}
+
+.script-tab-close {
+  display: grid;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  place-items: center;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.script-tab-close:hover {
+  background: rgba(37, 29, 43, 0.12);
+}
+
+.script-tab-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.script-tab-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  color: var(--text-color);
+  background: var(--surface-color);
+  border: 2px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 2px 2px 0 var(--shadow-color);
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.script-tab-action:first-child {
+  background: var(--button-new-bg);
+}
+
+.script-tab-action:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+
+/* The phone menu; hidden until the phone layout below shows it. */
+.mobile-menu {
+  display: none;
+}
+
+/* Sits at the right end of the phone header. */
+.mobile-menu-button {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  z-index: 21;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  padding: 0;
+  color: var(--text-color);
+  background: var(--surface-color);
+  border: 2px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: 2px 2px 0 var(--shadow-color);
+  cursor: pointer;
+}
+
+.mobile-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  padding: 0;
+  background: rgba(37, 29, 43, 0.3);
+  border: 0;
+}
+
+.mobile-menu-panel {
+  position: fixed;
+  top: 70px;
+  right: 8px;
+  z-index: 20;
+  display: grid;
+  gap: 14px;
+  width: min(300px, calc(100vw - 16px));
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
+  padding: 14px;
+  color: var(--text-color);
+  background: var(--surface-color);
+  border: 2px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 4px 4px 0 var(--shadow-color);
+}
+
+.mobile-menu-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mobile-menu-row .icon-action-button {
+  width: 40px;
+  height: 40px;
+  border-width: 2px;
+  box-shadow: 2px 2px 0 var(--shadow-color);
+}
+
+.mobile-menu-section {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 2px dashed color-mix(in srgb, var(--border-color) 35%, transparent);
+}
+
+.mobile-menu-heading {
+  color: var(--muted-color);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.mobile-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  color: var(--text-color);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mobile-menu-item:active {
+  background: var(--surface-alt);
+}
+
+.mobile-menu-item-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 2px solid var(--border-color);
+  border-radius: 7px;
+}
+
+.mobile-menu-item--new .mobile-menu-item-icon {
+  background: var(--button-new-bg);
+}
+
+.mobile-menu-item--download .mobile-menu-item-icon {
+  background: var(--button-download-bg);
+}
+
+.mobile-menu-item--copy .mobile-menu-item-icon {
+  background: var(--button-copy-bg);
+}
+
+.mobile-menu-item--import .mobile-menu-item-icon {
+  background: var(--button-import-bg);
+}
+
+.mobile-menu-item--restore .mobile-menu-item-icon {
+  background: var(--button-restore-bg);
+}
+
+.mobile-menu-script {
+  display: flex;
+  align-items: center;
+  border: 2px solid transparent;
+  border-radius: 8px;
+}
+
+.mobile-menu-script.is-active {
+  background: var(--accent-4);
+  border-color: var(--border-color);
+}
+
+.mobile-menu-script-name {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  padding: 8px;
+  color: var(--text-color);
+  background: transparent;
+  border: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mobile-menu-panel .theme-toggle {
+  justify-self: start;
+}
+
+/* Tablets: the sidebar becomes a header row (icon, then the
+   action buttons) with the theme toggle on its right. Formatting, undo and
+   redo sit in a second row on the right, over the desk, which scrolls under
+   them. */
+@media screen and (min-width: 601px) and (max-width: 1023px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    --sidebar-width: 0px;
+    --desk-pad-x: 16px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  /* Layered above the desk, so tooltips that drop below the header aren't
+     hidden under it (the Focused leather makes the header its own layer). */
+  .sidebar {
+    position: relative;
+    z-index: 7;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 16px;
+    border-right: 0;
+    border-bottom: 3px solid var(--border-color);
+    box-shadow: inset 0 -5px 0 rgba(255, 255, 255, 0.35);
+  }
+
+  .app-shell.theme-boring .sidebar {
+    box-shadow:
+      inset 0 0 40px rgba(0, 0, 0, 0.55),
+      inset 0 -10px 14px -6px rgba(0, 0, 0, 0.5);
+  }
+
+  .brand {
+    margin-bottom: 0;
+  }
+
+  .brand > div {
+    display: none;
+  }
+
+  .sidebar-actions {
+    flex-direction: row;
+    gap: 10px;
+  }
+
+  .sidebar .icon-action-button,
+  .sidebar .new-script-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .sidebar [data-tooltip]:hover::after {
+    top: calc(100% + 8px);
+    transform: translateX(-50%);
+  }
+
+  .top-bar {
+    display: contents;
+  }
+
+  .theme-toggle {
+    position: relative;
+    z-index: 8;
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    margin-right: 16px;
+  }
+
+  .top-bar-tools {
+    position: relative;
+    z-index: 6;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: end;
+    align-self: start;
+    margin: 14px 16px 0;
+  }
+
+  .desk {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-top: 76px;
+    padding-bottom: 24px;
+  }
+
+  .desk-status-list {
+    top: 146px;
+  }
+
+  /* Shrink the pages to fit a narrow screen (--page-zoom is set in main.jsx). */
+  .page-stack {
+    zoom: var(--page-zoom, 1);
+  }
+
+  /* The script tabs are the bottom row of the grid, under the desk. */
+  .script-tabs {
+    position: static;
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+}
+
+/* Phones: a slim header with the mascot on the left and one menu button on
+   the right that holds everything else. Below it the page fills the screen
+   apart from a thin border. */
+@media screen and (max-width: 600px) {
+  .app-shell {
+    --sidebar-width: 0px;
+    display: block;
+  }
+
+  .top-bar,
+  .script-tabs,
+  .sidebar-meta,
+  .brand > div {
+    display: none;
   }
 
   .sidebar {
     position: sticky;
     top: 0;
-    z-index: 2;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    align-items: end;
+    z-index: 15;
+    flex-direction: row;
+    align-items: center;
+    min-height: 63px;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 3px solid var(--border-color);
+    box-shadow: inset 0 -5px 0 rgba(255, 255, 255, 0.35);
   }
 
-  .brand,
-  .import-panel,
-  .note {
-    grid-column: 1 / -1;
+  /* Stays pinned under the menu button (the leather theme otherwise makes
+     it position: relative). */
+  .app-shell.theme-boring .sidebar {
+    position: sticky;
+    box-shadow:
+      inset 0 0 40px rgba(0, 0, 0, 0.55),
+      inset 0 -10px 14px -6px rgba(0, 0, 0, 0.5);
+  }
+
+  .brand {
+    margin-bottom: 0;
+  }
+
+  .brand-mascot {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mobile-menu {
+    display: block;
   }
 
   .desk {
-    padding: 18px;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 4px;
   }
 
+  .page-stack {
+    gap: 16px;
+    zoom: var(--page-zoom, 1);
+  }
+
+  .desk-status-list {
+    top: 72px;
+    right: 8px;
+  }
 }
 
 .print-script {

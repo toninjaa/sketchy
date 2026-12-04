@@ -6,9 +6,11 @@ A screenplay editor that works like a text editor. **[Open Sketchy](https://toni
 
 - Standard screenplay formatting on real Letter-size pages
 - Download a PDF that matches the screen exactly
-- Suggests the next speaker's name, and Tab moves you on
+- Suggests the next speaker's name: Enter takes it and moves you on, Tab changes the line type
 - Bold, italic and strikethrough (⌘B, ⌘I, ⌘⇧X), plus undo and redo
 - Upload a script from text or a PDF
+- Work on several scripts at once in tabs, and duplicate a draft to try another version
+- Layouts for desktop, tablet and phone
 - Two themes: Fun and Focused
 
 ![Sketchy, Focused theme](docs/screenshots/focused-theme.jpg)
