@@ -1240,6 +1240,74 @@ textarea {
   z-index: 1;
 }
 
+/* Grip in the left margin for dragging a line somewhere else. It shows on
+   the active line and on whichever line the mouse is over. */
+.line-drag-handle {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 10px);
+  z-index: 3;
+  display: grid;
+  width: 22px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  color: var(--text-color);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: grab;
+  opacity: 0;
+  touch-action: none;
+  transform: translateY(-50%);
+  transition: opacity 120ms ease;
+}
+
+.script-line:hover > .line-drag-handle,
+.script-line.is-active > .line-drag-handle {
+  opacity: 0.45;
+}
+
+.script-line > .line-drag-handle:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--border-color) 10%, transparent);
+}
+
+.app-shell.is-moving-lines,
+.app-shell.is-moving-lines * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.script-line.is-being-moved {
+  opacity: 0.35;
+}
+
+/* Where dragged lines will land. */
+.script-line.is-drop-before::before,
+.script-line.is-drop-after::after {
+  content: "";
+  position: absolute;
+  right: -8px;
+  left: -8px;
+  height: 3px;
+  background: var(--accent-color);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.script-line.is-drop-before::before {
+  top: -6px;
+}
+
+.script-line.has-gap.is-drop-before::before {
+  top: -10px;
+}
+
+.script-line.is-drop-after::after {
+  bottom: -6px;
+}
+
 .line-type-menu-wrap {
   position: absolute;
   top: 50%;

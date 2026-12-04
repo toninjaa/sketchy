@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, CircleQuestionMark, ClipboardPaste, ChevronDown, Copy, CopyPlus, Download, FileUp, Menu, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X, Bold, Italic, Strikethrough } from "lucide-react";
+import { ArrowLeft, CircleQuestionMark, ClipboardPaste, ChevronDown, Copy, CopyPlus, Download, FileUp, GripVertical, Menu, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X, Bold, Italic, Strikethrough } from "lucide-react";
 import "./styles.css";
 
 // TODO: don't autofill anything besides character
@@ -81,6 +81,11 @@ const HELP_TIPS = [
     keys: ["Shift", "↑ ↓"],
     when: "or drag across lines",
     text: "Select text in several lines. Delete removes it; the X beside the line removes those whole lines.",
+  },
+  {
+    keys: ["⌥↑", "⌥↓"],
+    when: "or drag the ⋮⋮ handle",
+    text: "Move a line, or the selected lines, to a new place in the script.",
   },
   { keys: ["⌘B", "⌘I", "⌘⇧X"], text: "Bold, italic, strikethrough." },
   { keys: ["⌘Z", "⌘⇧Z"], text: "Undo and redo." },
@@ -803,6 +808,9 @@ function App() {
   // with offset a position in that line's stored text. Null when the
   // selection, if any, is inside one line.
   const [lineRange, setLineRange] = useState(null);
+  // Lines being dragged to a new place: { ids, dropIndex }, where dropIndex is
+  // the line index they'd land before (null while that would change nothing).
+  const [lineDrag, setLineDrag] = useState(null);
   const inputRefs = useRef({});
   const editorSelectionRef = useRef(null);
   const composingLineIdRef = useRef(null);
@@ -1574,6 +1582,123 @@ function App() {
     replaceSelectedRange(event.clipboardData.getData("text/plain").replace(/\s*\n\s*/g, " "));
   }
 
+  // The lines a move takes: the whole selection across lines if `line` is in
+  // it, otherwise just `line`.
+  function linesToMove(line) {
+    const index = lines.findIndex((candidate) => candidate.id === line.id);
+    if (orderedRange && index >= orderedRange.startIndex && index <= orderedRange.endIndex) {
+      return lines.slice(orderedRange.startIndex, orderedRange.endIndex + 1);
+    }
+    return [line];
+  }
+
+  // Moves lines (in order, as one block) to land before lines[dropIndex].
+  // The caret and any selection stay put, without scrolling unless `reveal`.
+  function moveLines(ids, dropIndex, { reveal = false } = {}) {
+    const moving = lines.filter((line) => ids.includes(line.id));
+    const next = [
+      ...lines.slice(0, dropIndex).filter((line) => !ids.includes(line.id)),
+      ...moving,
+      ...lines.slice(dropIndex).filter((line) => !ids.includes(line.id)),
+    ];
+    if (next.every((line, index) => line === lines[index])) return;
+
+    const focused = document.activeElement;
+    const focusedId = focused?.closest?.(".page-stack .script-line[data-line-id]")?.dataset.lineId;
+    const selection = focusedId ? [focused.selectionStart, focused.selectionEnd] : null;
+    const range = lineRange;
+    composingLineIdRef.current = null;
+    editorSelectionRef.current = null;
+    historyRef.current.isolateNext = true;
+    setOpenLineTypeMenuId(null);
+    setLines(next);
+    if (!focusedId) setActiveId(ids[0]);
+    // Moving a text box can drop its focus; put it back once it's in place.
+    requestAnimationFrame(() => {
+      setLineRange(range);
+      const element = focusedId && inputRefs.current[focusedId];
+      if (!element) return;
+      if (document.activeElement !== element) element.focus({ preventScroll: true });
+      element.setSelectionRange(selection[0], selection[1]);
+      if (reveal) element.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  // Option+Up/Down moves the line (or the selected lines) one line up/down.
+  function moveLinesByKey(event, line) {
+    const isUp = event.key === "ArrowUp";
+    if (!event.altKey || event.metaKey || event.ctrlKey || (!isUp && event.key !== "ArrowDown")) return false;
+    event.preventDefault();
+    const block = linesToMove(line);
+    const first = lines.findIndex((candidate) => candidate.id === block[0].id);
+    const last = first + block.length - 1;
+    if (isUp ? first === 0 : last === lines.length - 1) return true;
+    moveLines(
+      block.map((candidate) => candidate.id),
+      isUp ? first - 1 : last + 2,
+      { reveal: true },
+    );
+    return true;
+  }
+
+  // Dragging a line's handle: a bar shows where it will land, the page
+  // scrolls near the top and bottom edges, Escape cancels.
+  function startLineDrag(event, line) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const ids = linesToMove(line).map((candidate) => candidate.id);
+    const first = lines.findIndex((candidate) => candidate.id === ids[0]);
+    const last = first + ids.length - 1;
+    let pointerY = event.clientY;
+    let dropIndex = null;
+    setLineDrag({ ids, dropIndex: null });
+
+    const findDropIndex = () => {
+      let index = lines.length;
+      for (const element of document.querySelectorAll(".page-stack .script-line[data-line-id]")) {
+        const rect = element.getBoundingClientRect();
+        if (pointerY < rect.top + rect.height / 2) {
+          index = lines.findIndex((candidate) => candidate.id === element.dataset.lineId);
+          break;
+        }
+      }
+      dropIndex = index >= first && index <= last + 1 ? null : index;
+      setLineDrag((current) => (current && current.dropIndex !== dropIndex ? { ...current, dropIndex } : current));
+    };
+    const scrollTimer = setInterval(() => {
+      const step = pointerY < 80 ? -14 : pointerY > window.innerHeight - 90 ? 14 : 0;
+      if (!step) return;
+      window.scrollBy(0, step);
+      deskRef.current?.scrollBy(0, step);
+      findDropIndex();
+    }, 16);
+    const handleMove = (moveEvent) => {
+      pointerY = moveEvent.clientY;
+      findDropIndex();
+    };
+    const finish = (drop) => {
+      clearInterval(scrollTimer);
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleCancel);
+      window.removeEventListener("keydown", handleKey, true);
+      setLineDrag(null);
+      if (drop && dropIndex !== null) moveLines(ids, dropIndex);
+    };
+    const handleUp = () => finish(true);
+    const handleCancel = () => finish(false);
+    const handleKey = (keyEvent) => {
+      if (keyEvent.key !== "Escape") return;
+      keyEvent.preventDefault();
+      keyEvent.stopPropagation();
+      finish(false);
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
+    window.addEventListener("keydown", handleKey, true);
+  }
+
   // The X beside the active line deletes the whole line and puts the caret at
   // the end of the line above (or the one below, for the first line). The only
   // line left in a script is cleared instead.
@@ -1685,6 +1810,7 @@ function App() {
   }
 
   function handleParentheticalKeyDown(event, line) {
+    if (moveLinesByKey(event, line)) return;
     if (orderedRange && handleRangeKeyDown(event)) return;
     const element = event.target;
     const pos = element.selectionStart;
@@ -1762,6 +1888,7 @@ function App() {
   }
 
   function handleKeyDown(event, line) {
+    if (moveLinesByKey(event, line)) return;
     if (orderedRange && handleRangeKeyDown(event)) return;
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && extendSelectionToAdjacentLine(event, line)) {
       return;
@@ -1925,7 +2052,7 @@ function App() {
   ];
 
   return (
-    <main className={`app-shell theme-${theme}`}>
+    <main className={`app-shell theme-${theme} ${lineDrag ? "is-moving-lines" : ""}`}>
       <aside className="sidebar" aria-label="Editor sidebar">
         <div className="brand">
           <SketchyMascot className="brand-mascot" />
@@ -2242,10 +2369,30 @@ function App() {
               <div className="script-lines">
                 {pageLines.map(({ line, gapBefore }) => (
                   <div
-                    className={`script-line ${line.type} ${gapBefore ? "has-gap" : ""} ${line.id === activeId ? "is-active" : ""}`}
+                    className={[
+                      "script-line",
+                      line.type,
+                      gapBefore && "has-gap",
+                      line.id === activeId && "is-active",
+                      lineDrag?.ids.includes(line.id) && "is-being-moved",
+                      lineDrag && lineDrag.dropIndex === lines.indexOf(line) && "is-drop-before",
+                      lineDrag && lineDrag.dropIndex === lines.length && line === lines[lines.length - 1] && "is-drop-after",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     data-line-id={line.id}
                     key={line.id}
                   >
+                    <button
+                      type="button"
+                      className="line-drag-handle"
+                      onPointerDown={(event) => startLineDrag(event, line)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      tabIndex={-1}
+                      aria-label="Move line"
+                    >
+                      <GripVertical size={15} aria-hidden="true" />
+                    </button>
                     {line.id === activeId && (
                       <div
                         className="line-type-menu-wrap"
