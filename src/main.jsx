@@ -75,6 +75,7 @@ const HELP_TIPS = [
     text: "Switch the line's type: character, dialogue, scene description, parenthetical or scene title.",
   },
   { keys: ["Enter"], when: "on a character line", text: "Fill in the suggested name and jump to their dialogue." },
+  { keys: ["Enter"], when: "at the start of a line", text: "Push the line down and open a new one above it." },
   { keys: ["Backspace"], when: "at the start of a line", text: "Join it onto the line above." },
   { keys: ["↑", "↓"], text: "Move between lines." },
   {
@@ -1281,6 +1282,34 @@ function App() {
     });
   }
 
+  // Enter at the very start of a line with text: a new, empty line of the same
+  // type goes in above it, and the caret stays at the start of the text, like
+  // a word processor.
+  function insertLineAbove(line) {
+    const blank = { id: crypto.randomUUID(), type: line.type, text: "" };
+    const caret = toBoxOffset(line, 0);
+    composingLineIdRef.current = line.id;
+    editorSelectionRef.current = { id: line.id, start: caret, end: caret };
+    setOpenLineTypeMenuId(null);
+    setLines((current) => {
+      const index = current.findIndex((candidate) => candidate.id === line.id);
+      const next = [...current];
+      next.splice(Math.max(index, 0), 0, blank);
+      return next;
+    });
+    setActiveId(line.id);
+  }
+
+  function isCaretAtTextStart(event, line) {
+    const element = event.target;
+    return (
+      element.selectionStart === element.selectionEnd &&
+      toTextOffset(line, element.selectionStart) === 0 &&
+      element.selectionStart <= boxOffsetShift(line.type) &&
+      cleanStoredText(line.type, line.text).length > 0
+    );
+  }
+
   function removeLine(id) {
     if (lines.length === 1) return;
     setLines((current) => {
@@ -1837,7 +1866,8 @@ function App() {
       }
       if (event.key === "Enter") {
         event.preventDefault();
-        addLine(line.id);
+        if (isCaretAtTextStart(event, line)) insertLineAbove(line);
+        else addLine(line.id);
         return;
       }
     }
@@ -1903,6 +1933,10 @@ function App() {
     }
     if (event.key === "Enter" && line.type !== "parenthetical") {
       event.preventDefault();
+      if (!event.shiftKey && isCaretAtTextStart(event, line)) {
+        insertLineAbove(line);
+        return;
+      }
       // On a character line Enter takes the suggested name (or what was typed)
       // and moves on to that character's dialogue.
       if (line.type === "character" && !event.shiftKey) {
