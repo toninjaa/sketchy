@@ -77,7 +77,7 @@ const HELP_TIPS = [
     keys: ["Tab"],
     text: "Switch the line's type: character, dialogue, scene description, parenthetical or scene title.",
   },
-  { keys: ["Enter"], when: "on a character line", text: "Fill in the suggested name and jump to their dialogue." },
+  { keys: ["Enter"], when: "on a character line", text: "Fill in the suggested name and jump to their dialogue. If they already have dialogue, open a line for a parenthetical." },
   { keys: ["Enter"], when: "at the start of a line", text: "Push the line down and open a new one above it." },
   { keys: ["Backspace"], when: "at the start of a line", text: "Join it onto the line above." },
   { keys: ["↑", "↓"], text: "Move between lines." },
@@ -1948,7 +1948,12 @@ function App() {
     updateLine(line.id, { text: name });
     const index = lines.findIndex((candidate) => candidate.id === line.id);
     const next = lines[index + 1];
-    if (next && (next.type === "dialogue" || next.type === "parenthetical")) {
+    const speechFollows = next && (next.type === "dialogue" || next.type === "parenthetical");
+    // The character already speaks: open a new line between the name and the
+    // speech, a parenthetical when dialogue comes right after (Tab changes it).
+    if (speechFollows && cleanStoredText(next.type, next.text).trim()) {
+      addLine(line.id, next.type === "dialogue" ? "parenthetical" : "dialogue");
+    } else if (speechFollows) {
       const caret = next.type === "parenthetical" ? 1 : 0;
       composingLineIdRef.current = next.id;
       editorSelectionRef.current = { id: next.id, start: caret, end: caret };
