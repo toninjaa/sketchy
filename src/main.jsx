@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ClipboardPaste, ChevronDown, Copy, CopyPlus, Download, FileUp, Menu, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X, Bold, Italic, Strikethrough } from "lucide-react";
+import { ArrowLeft, CircleQuestionMark, ClipboardPaste, ChevronDown, Copy, CopyPlus, Download, FileUp, Menu, Plus, Redo2, RefreshCw, FilePlus2, Undo2, X, Bold, Italic, Strikethrough } from "lucide-react";
 import "./styles.css";
 
 // TODO: don't autofill anything besides character
@@ -65,6 +65,26 @@ const HISTORY_LIMIT = 200;
 const HISTORY_PAUSE_MS = 1000;
 const HISTORY_BURST_MS = 3000;
 const MODAL_COLORS = ["new", "download", "copy", "import", "restore"];
+
+// The How It Works list: keys to press, when (if it only applies sometimes),
+// and what happens.
+const HELP_TIPS = [
+  { keys: ["Enter"], text: "Start the next line, like any text editor. It's already set to what usually comes next." },
+  {
+    keys: ["Tab"],
+    text: "Switch the line's type: character, dialogue, scene description, parenthetical or scene title.",
+  },
+  { keys: ["Enter"], when: "on a character line", text: "Fill in the suggested name and jump to their dialogue." },
+  { keys: ["Backspace"], when: "at the start of a line", text: "Join it onto the line above." },
+  { keys: ["↑", "↓"], text: "Move between lines." },
+  {
+    keys: ["Shift", "↑ ↓"],
+    when: "or drag across lines",
+    text: "Select text in several lines. Delete removes it; the X beside the line removes those whole lines.",
+  },
+  { keys: ["⌘B", "⌘I", "⌘⇧X"], text: "Bold, italic, strikethrough." },
+  { keys: ["⌘Z", "⌘⇧Z"], text: "Undo and redo." },
+];
 const UPLOAD_EXTENSIONS = [".txt", ".text", ".md", ".fountain", ".pdf"];
 const UPLOAD_ACCEPT = [...UPLOAD_EXTENSIONS, "text/plain", "application/pdf"].join(",");
 
@@ -508,7 +528,7 @@ function suggestCharacterName(scriptLines, line) {
 }
 
 // Which visual row the caret is on in a wrapping textarea, and how many rows it has.
-function caretRowInfo(element) {
+function caretRowInfo(element, caret = element.selectionStart) {
   if (element.tagName !== "TEXTAREA") return { row: 0, rows: 1 };
   const style = getComputedStyle(element);
   const mirror = document.createElement("div");
@@ -524,7 +544,6 @@ function caretRowInfo(element) {
     left: "-10000px",
     top: "0",
   });
-  const caret = element.selectionStart;
   mirror.textContent = element.value.slice(0, caret);
   const marker = document.createElement("span");
   marker.textContent = element.value.slice(caret) || ".";
@@ -535,6 +554,85 @@ function caretRowInfo(element) {
   const rows = Math.max(1, Math.round(mirror.scrollHeight / lineHeight));
   mirror.remove();
   return { row, rows };
+}
+
+// A parenthetical's text box shows "(" and ")" around the stored text, so its
+// box positions are one more than positions in the text.
+function boxOffsetShift(type) {
+  return type === "parenthetical" ? 1 : 0;
+}
+
+function toTextOffset(line, boxOffset) {
+  const length = cleanStoredText(line.type, line.text).length;
+  return Math.min(Math.max(boxOffset - boxOffsetShift(line.type), 0), length);
+}
+
+function toBoxOffset(line, textOffset) {
+  return textOffset + boxOffsetShift(line.type);
+}
+
+// Which character in a line's text box is nearest a point on screen. Lays an
+// invisible copy of the box's text over it and asks the browser which
+// character is under the point (text boxes don't answer that themselves).
+function boxOffsetAtPoint(element, x, y) {
+  const host = element.offsetParent ?? element.parentElement;
+  const style = getComputedStyle(element);
+  const mirror = document.createElement("div");
+  for (const prop of [
+    "fontFamily",
+    "fontSize",
+    "fontWeight",
+    "lineHeight",
+    "letterSpacing",
+    "textTransform",
+    "textAlign",
+    "paddingTop",
+    "paddingRight",
+    "paddingBottom",
+    "paddingLeft",
+    "boxSizing",
+  ]) {
+    mirror.style[prop] = style[prop];
+  }
+  Object.assign(mirror.style, {
+    position: "absolute",
+    left: `${element.offsetLeft}px`,
+    top: `${element.offsetTop}px`,
+    width: `${element.offsetWidth}px`,
+    height: `${element.offsetHeight}px`,
+    margin: "0",
+    whiteSpace: element.tagName === "TEXTAREA" ? "pre-wrap" : "pre",
+    overflowWrap: "break-word",
+    color: "transparent",
+    zIndex: "9999",
+  });
+  mirror.textContent = element.value;
+  host.append(mirror);
+  const rect = mirror.getBoundingClientRect();
+  let offset = null;
+  if (y < rect.top) offset = 0;
+  else if (y > rect.bottom) offset = element.value.length;
+  else if (mirror.firstChild) {
+    const pointX = Math.min(Math.max(x, rect.left + 1), rect.right - 1);
+    const pointY = Math.min(Math.max(y, rect.top + 1), rect.bottom - 1);
+    const text = mirror.firstChild;
+    const position = document.caretPositionFromPoint?.(pointX, pointY);
+    if (position?.offsetNode === text) offset = position.offset;
+    if (offset === null) {
+      const range = document.caretRangeFromPoint?.(pointX, pointY);
+      if (range?.startContainer === text) offset = range.startOffset;
+    }
+  }
+  mirror.remove();
+  return offset ?? (x < rect.left + rect.width / 2 ? 0 : element.value.length);
+}
+
+// Styles for text[from, to) of a line, moved to start at `at`.
+function sliceStyles(styles, from, to, at) {
+  return (styles ?? [])
+    .map((range) => ({ ...range, start: Math.max(range.start, from), end: Math.min(range.end, to) }))
+    .filter((range) => range.end > range.start)
+    .map((range) => ({ ...range, start: range.start - from + at, end: range.end - from + at }));
 }
 
 function looksUppercase(text) {
@@ -684,7 +782,7 @@ function App() {
   const [importText, setImportText] = useState("");
   const [status, setStatus] = useState("");
   const [isImporting, setIsImporting] = useState(false);
-  // Which modal is open: null | "delete-script" | "import-choice" | "import-paste".
+  // Which modal is open: null | "help" | "delete-script" | "import-choice" | "import-paste".
   const [modal, setModal] = useState(null);
   // Each modal that opens takes the next theme button color, in sidebar order.
   const [modalColorIndex, setModalColorIndex] = useState(-1);
@@ -700,6 +798,11 @@ function App() {
   const [activeScriptId, setActiveScriptId] = useState(null);
   const [pendingDeleteScriptId, setPendingDeleteScriptId] = useState(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  // Text selected across two or more lines (one text box can't select into
+  // the next, so the editor tracks it): { anchor, focus }, each { id, offset }
+  // with offset a position in that line's stored text. Null when the
+  // selection, if any, is inside one line.
+  const [lineRange, setLineRange] = useState(null);
   const inputRefs = useRef({});
   const editorSelectionRef = useRef(null);
   const composingLineIdRef = useRef(null);
@@ -783,6 +886,7 @@ function App() {
   function handleLineBlur(event, lineId) {
     const nextFocus = event.relatedTarget;
     if (nextFocus?.closest?.(".script-line")) return;
+    setLineRange(null);
     if (composingLineIdRef.current === lineId) {
       composingLineIdRef.current = null;
       editorSelectionRef.current = null;
@@ -827,6 +931,7 @@ function App() {
 
   // Puts a script in the editor, with its own undo history if it has one.
   function showScript(script, { focus = false } = {}) {
+    setLineRange(null);
     const savedHistory = historiesRef.current.get(script.id);
     if (savedHistory) savedHistory.applying = true;
     historyRef.current = savedHistory ?? freshHistory();
@@ -1012,6 +1117,7 @@ function App() {
   }
 
   function applySnapshot(snapshot) {
+    setLineRange(null);
     const history = historyRef.current;
     const focusLine = changedLine(history.current.lines, snapshot.lines);
     history.applying = true;
@@ -1177,10 +1283,305 @@ function App() {
     });
   }
 
+  // The selection across lines in script order, or null.
+  const orderedRange = useMemo(() => {
+    if (!lineRange) return null;
+    const anchorIndex = lines.findIndex((line) => line.id === lineRange.anchor.id);
+    const focusIndex = lines.findIndex((line) => line.id === lineRange.focus.id);
+    if (anchorIndex < 0 || focusIndex < 0 || anchorIndex === focusIndex) return null;
+    return anchorIndex < focusIndex
+      ? { start: lineRange.anchor, end: lineRange.focus, startIndex: anchorIndex, endIndex: focusIndex }
+      : { start: lineRange.focus, end: lineRange.anchor, startIndex: focusIndex, endIndex: anchorIndex };
+  }, [lineRange, lines]);
+
+  // The selected part [from, to) of each line in the selection, by line id.
+  const selectedSpans = useMemo(() => {
+    const spans = new Map();
+    if (!orderedRange) return spans;
+    for (let index = orderedRange.startIndex; index <= orderedRange.endIndex; index += 1) {
+      const line = lines[index];
+      const length = cleanStoredText(line.type, line.text).length;
+      const from = index === orderedRange.startIndex ? Math.min(orderedRange.start.offset, length) : 0;
+      const to = index === orderedRange.endIndex ? Math.min(orderedRange.end.offset, length) : length;
+      spans.set(line.id, [from, to]);
+    }
+    return spans;
+  }, [orderedRange, lines]);
+
+  function selectedRangeText() {
+    if (!orderedRange) return "";
+    return lines
+      .slice(orderedRange.startIndex, orderedRange.endIndex + 1)
+      .map((line) => {
+        const [from, to] = selectedSpans.get(line.id);
+        return cleanStoredText(line.type, line.text).slice(from, to);
+      })
+      .join("\n");
+  }
+
+  // Puts the caret in a line at a text position, moving focus there.
+  function placeCaret(position, end = position.offset) {
+    const line = lines.find((candidate) => candidate.id === position.id);
+    if (!line) return;
+    composingLineIdRef.current = line.id;
+    editorSelectionRef.current = {
+      id: line.id,
+      start: toBoxOffset(line, Math.min(position.offset, end)),
+      end: toBoxOffset(line, Math.max(position.offset, end)),
+    };
+    setOpenLineTypeMenuId(null);
+    setActiveId(line.id);
+    const element = inputRefs.current[line.id];
+    if (!element) return;
+    if (document.activeElement !== element) element.focus({ preventScroll: true });
+    element.setSelectionRange(editorSelectionRef.current.start, editorSelectionRef.current.end);
+  }
+
+  // Sets the selection's moving end. Back in the anchor's line it becomes an
+  // ordinary selection inside that line.
+  function selectTo(anchor, focus) {
+    if (focus.id === anchor.id) {
+      setLineRange(null);
+      placeCaret(anchor, focus.offset);
+      return;
+    }
+    setLineRange({ anchor, focus });
+    placeCaret(focus);
+  }
+
+  // Replaces the text selected across lines with `insert` (nothing, to
+  // delete it). What's left of the first and last lines joins into one line,
+  // keeping the first line's type, like deleting across lines in a text editor.
+  function replaceSelectedRange(insert = "") {
+    if (!orderedRange) return;
+    const { startIndex, endIndex } = orderedRange;
+    const first = lines[startIndex];
+    const last = lines[endIndex];
+    const [from] = selectedSpans.get(first.id);
+    const [, to] = selectedSpans.get(last.id);
+    const firstText = cleanStoredText(first.type, first.text);
+    const lastText = cleanStoredText(last.type, last.text);
+    const text = cleanStoredText(first.type, firstText.slice(0, from) + insert + lastText.slice(to));
+    const styles = normalizeStyles([
+      ...sliceStyles(first.styles, 0, from, 0),
+      ...sliceStyles(last.styles, to, lastText.length, from + insert.length),
+    ]);
+    const caret = toBoxOffset(first, from + insert.length);
+    composingLineIdRef.current = first.id;
+    editorSelectionRef.current = { id: first.id, start: caret, end: caret };
+    historyRef.current.isolateNext = true;
+    setLineRange(null);
+    setOpenLineTypeMenuId(null);
+    setLines((current) => [
+      ...current.slice(0, startIndex),
+      { ...first, text, styles: styles.length ? styles : undefined },
+      ...current.slice(endIndex + 1),
+    ]);
+    setActiveId(first.id);
+  }
+
+  // The X with a selection across lines deletes every line it touches.
+  function deleteSelectedLines() {
+    const { startIndex, endIndex } = orderedRange;
+    setLineRange(null);
+    setOpenLineTypeMenuId(null);
+    const remaining = [...lines.slice(0, startIndex), ...lines.slice(endIndex + 1)];
+    if (!remaining.length) {
+      const blank = { ...lines[startIndex], text: "", styles: undefined };
+      const caret = endCaret(blank.type, "");
+      composingLineIdRef.current = blank.id;
+      editorSelectionRef.current = { id: blank.id, start: caret, end: caret };
+      setLines([blank]);
+      setActiveId(blank.id);
+      return;
+    }
+    const target = remaining[Math.max(0, startIndex - 1)];
+    const caret = endCaret(target.type, target.text);
+    composingLineIdRef.current = target.id;
+    editorSelectionRef.current = { id: target.id, start: caret, end: caret };
+    setLines(remaining);
+    setActiveId(target.id);
+  }
+
+  // The line whose text box is at (or nearest above or below) a point.
+  function lineAtPoint(x, y) {
+    let nearest = null;
+    for (const element of document.querySelectorAll(".page-stack .script-line[data-line-id]")) {
+      const field = element.querySelector("textarea, .line-input");
+      if (!field) continue;
+      const rect = field.getBoundingClientRect();
+      const distance = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+      if (!nearest || distance < nearest.distance) nearest = { id: element.dataset.lineId, field, distance };
+      if (distance === 0) break;
+    }
+    return nearest;
+  }
+
+  // Mouse selection across lines: drag from one line into others, or
+  // Shift+click another line. Inside one line the browser selects as usual.
+  function handleEditorMouseDown(event) {
+    if (event.button !== 0 || event.target.closest?.("button")) return;
+    const field = event.target.closest?.(".script-line textarea, .script-line .line-input");
+    const lineElement = field?.closest(".script-line[data-line-id]");
+    if (!lineElement) {
+      setLineRange(null);
+      return;
+    }
+    const line = lines.find((candidate) => candidate.id === lineElement.dataset.lineId);
+    if (!line) return;
+    const pointOffset = toTextOffset(line, boxOffsetAtPoint(field, event.clientX, event.clientY));
+
+    if (event.shiftKey) {
+      let anchor = lineRange?.anchor ?? null;
+      const activeElement = activeId && inputRefs.current[activeId];
+      const activeLineNow = lines.find((candidate) => candidate.id === activeId);
+      if (!anchor && activeElement && activeLineNow && document.activeElement === activeElement) {
+        const boxAnchor =
+          activeElement.selectionDirection === "backward" ? activeElement.selectionEnd : activeElement.selectionStart;
+        anchor = { id: activeLineNow.id, offset: toTextOffset(activeLineNow, boxAnchor) };
+      }
+      if (anchor && (anchor.id !== line.id || lineRange)) {
+        event.preventDefault();
+        selectTo(anchor, { id: line.id, offset: pointOffset });
+      }
+      return;
+    }
+
+    setLineRange(null);
+    const anchor = { id: line.id, offset: pointOffset };
+    let focus = null;
+    const handleMove = (moveEvent) => {
+      const target = lineAtPoint(moveEvent.clientX, moveEvent.clientY);
+      if (!target) return;
+      if (target.id === anchor.id) {
+        if (focus) {
+          focus = null;
+          setLineRange(null);
+        }
+        return;
+      }
+      const targetLine = lines.find((candidate) => candidate.id === target.id);
+      if (!targetLine) return;
+      focus = {
+        id: target.id,
+        offset: toTextOffset(targetLine, boxOffsetAtPoint(target.field, moveEvent.clientX, moveEvent.clientY)),
+      };
+      setLineRange({ anchor, focus });
+    };
+    const handleUp = () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+      if (!focus) return;
+      field.setSelectionRange(field.selectionStart, field.selectionStart);
+      placeCaret(focus);
+    };
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+  }
+
+  // Keys while text is selected across lines. Returns true when handled.
+  function handleRangeKeyDown(event) {
+    const { key } = event;
+    if (key === "Shift" || key === "Meta" || key === "Control" || key === "Alt") return true;
+    if (event.metaKey || event.ctrlKey) return false;
+    if (key === "Backspace" || key === "Delete" || key === "Enter") {
+      event.preventDefault();
+      replaceSelectedRange();
+      return true;
+    }
+    if (key === "Escape") {
+      event.preventDefault();
+      setLineRange(null);
+      placeCaret(lineRange.focus);
+      return true;
+    }
+    if (event.shiftKey && (key === "ArrowUp" || key === "ArrowDown")) {
+      event.preventDefault();
+      const index = lines.findIndex((line) => line.id === lineRange.focus.id);
+      const next = lines[index + (key === "ArrowUp" ? -1 : 1)];
+      if (next) {
+        const length = cleanStoredText(next.type, next.text).length;
+        selectTo(lineRange.anchor, { id: next.id, offset: Math.min(lineRange.focus.offset, length) });
+      }
+      return true;
+    }
+    if (key.length === 1) {
+      event.preventDefault();
+      replaceSelectedRange(key);
+      return true;
+    }
+    // Anything else (arrows, Home, End, Tab...) drops the selection and acts
+    // as usual from the caret.
+    setLineRange(null);
+    return false;
+  }
+
+  // Shift+Up/Down on the first/last row of a line starts a selection into
+  // the line above/below.
+  function extendSelectionToAdjacentLine(event, line) {
+    const isUp = event.key === "ArrowUp";
+    if (!event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
+    const element = event.target;
+    const backward = element.selectionDirection === "backward";
+    const boxFocus = backward ? element.selectionStart : element.selectionEnd;
+    const boxAnchor = backward ? element.selectionEnd : element.selectionStart;
+    const { row, rows } = caretRowInfo(element, boxFocus);
+    if (isUp ? row > 0 : row < rows - 1) return false;
+    const index = lines.findIndex((candidate) => candidate.id === line.id);
+    const next = lines[index + (isUp ? -1 : 1)];
+    if (!next) return false;
+    event.preventDefault();
+    const length = cleanStoredText(next.type, next.text).length;
+    selectTo(
+      { id: line.id, offset: toTextOffset(line, boxAnchor) },
+      { id: next.id, offset: Math.min(toTextOffset(line, boxFocus), length) },
+    );
+    return true;
+  }
+
+  function handleRangeClipboard(event, { cut = false } = {}) {
+    if (!orderedRange) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", selectedRangeText());
+    if (cut) replaceSelectedRange();
+  }
+
+  // Typing or deleting that doesn't come as a key press (phone keyboards,
+  // dictation, emoji pickers) still replaces a selection across lines.
+  const pageStackRef = useRef(null);
+  const rangeInputRef = useRef(null);
+  rangeInputRef.current = (event) => {
+    if (!orderedRange) return;
+    if (event.inputType === "insertText" || event.inputType === "insertReplacementText") {
+      event.preventDefault();
+      replaceSelectedRange(event.data ?? "");
+    } else if (event.inputType.startsWith("delete") || event.inputType === "insertLineBreak") {
+      event.preventDefault();
+      replaceSelectedRange();
+    }
+  };
+  useEffect(() => {
+    const element = pageStackRef.current;
+    if (!element) return undefined;
+    const handleBeforeInput = (event) => rangeInputRef.current(event);
+    element.addEventListener("beforeinput", handleBeforeInput);
+    return () => element.removeEventListener("beforeinput", handleBeforeInput);
+  }, []);
+
+  function handleRangePaste(event) {
+    if (!orderedRange) return;
+    event.preventDefault();
+    replaceSelectedRange(event.clipboardData.getData("text/plain").replace(/\s*\n\s*/g, " "));
+  }
+
   // The X beside the active line deletes the whole line and puts the caret at
   // the end of the line above (or the one below, for the first line). The only
   // line left in a script is cleared instead.
   function deleteLine(line) {
+    if (orderedRange) {
+      deleteSelectedLines();
+      return;
+    }
     const index = lines.findIndex((candidate) => candidate.id === line.id);
     if (index < 0) return;
     setOpenLineTypeMenuId(null);
@@ -1284,6 +1685,7 @@ function App() {
   }
 
   function handleParentheticalKeyDown(event, line) {
+    if (orderedRange && handleRangeKeyDown(event)) return;
     const element = event.target;
     const pos = element.selectionStart;
     const end = element.selectionEnd;
@@ -1360,6 +1762,10 @@ function App() {
   }
 
   function handleKeyDown(event, line) {
+    if (orderedRange && handleRangeKeyDown(event)) return;
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && extendSelectionToAdjacentLine(event, line)) {
+      return;
+    }
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && moveToAdjacentLine(event, line)) {
       return;
     }
@@ -1627,7 +2033,19 @@ function App() {
           </button>
         </div>
 
-        {renderThemeToggle("theme")}
+        <div className="top-bar-end">
+          <button
+            type="button"
+            className="icon-action-button icon-action-button--help"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => openModal("help")}
+            aria-label="How it works"
+            data-tooltip="How It Works"
+          >
+            <CircleQuestionMark size={20} aria-hidden="true" />
+          </button>
+          {renderThemeToggle("theme")}
+        </div>
       </div>
 
       {status && (
@@ -1707,6 +2125,36 @@ function App() {
             </>,
           )}
 
+        {modal === "help" &&
+          renderModal(
+            "help-title",
+            <>
+              <h2 id="help-title" className="modal-title">
+                How Sketchy Works
+              </h2>
+              <dl className="help-list">
+                {HELP_TIPS.map((tip, index) => (
+                  <div className="help-tip" key={index}>
+                    <dt>
+                      <span className="help-keys">
+                        {tip.keys.map((key) => (
+                          <kbd key={key}>{key}</kbd>
+                        ))}
+                      </span>
+                      {tip.when && <span className="help-when">{tip.when}</span>}
+                    </dt>
+                    <dd>{tip.text}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="modal-copy help-footer">
+                Your scripts save automatically in this browser. Keep several in the tabs at the bottom, and use
+                Duplicate to try another version of one.
+              </p>
+            </>,
+            { closeButton: true },
+          )}
+
         {modal === "delete-script" &&
           renderModal(
             "delete-script-title",
@@ -1738,7 +2186,15 @@ function App() {
 
         <LineMeasurer lines={lines} measureRef={measureRef} />
 
-        <div className="page-stack" aria-label="Screenplay pages">
+        <div
+          ref={pageStackRef}
+          className="page-stack"
+          aria-label="Screenplay pages"
+          onMouseDown={handleEditorMouseDown}
+          onCopy={(event) => handleRangeClipboard(event)}
+          onCut={(event) => handleRangeClipboard(event, { cut: true })}
+          onPaste={handleRangePaste}
+        >
           {pages.map((pageLines, pageIndex) => (
             <div className="sheet page" key={`page-${pageIndex}`} aria-label={`Screenplay page ${pageIndex + 1}`}>
               {pageIndex > 0 && <div className="sheet-number">{pageIndex + 1}.</div>}
@@ -1787,6 +2243,7 @@ function App() {
                 {pageLines.map(({ line, gapBefore }) => (
                   <div
                     className={`script-line ${line.type} ${gapBefore ? "has-gap" : ""} ${line.id === activeId ? "is-active" : ""}`}
+                    data-line-id={line.id}
                     key={line.id}
                   >
                     {line.id === activeId && (
@@ -1862,6 +2319,20 @@ function App() {
                         <FormattedLineText line={line} />
                       </div>
                     ) : null}
+
+                    {selectedSpans.has(line.id) &&
+                      (() => {
+                        // Highlight for the part of this line inside a selection across lines.
+                        const [from, to] = selectedSpans.get(line.id).map((offset) => toBoxOffset(line, offset));
+                        const text = line.type === "parenthetical" ? parentheticalEditableText(line) : editableText(line);
+                        return (
+                          <div className="formatted-mirror selection-mirror" aria-hidden="true">
+                            {text.slice(0, from)}
+                            <mark>{text.slice(from, to) || " "}</mark>
+                            {text.slice(to)}
+                          </div>
+                        );
+                      })()}
 
                     {line.type === "parenthetical" ? (
                       <textarea
@@ -2044,6 +2515,15 @@ function App() {
                     tone: "import",
                   },
                   { label: "Restore Backup", Icon: RefreshCw, onClick: restoreBackupScript, tone: "restore" },
+                  {
+                    label: "How It Works",
+                    Icon: CircleQuestionMark,
+                    onClick: () => {
+                      setIsMenuOpen(false);
+                      openModal("help");
+                    },
+                    tone: "help",
+                  },
                 ].map(({ label, Icon, onClick, tone }) => (
                   <button
                     key={label}

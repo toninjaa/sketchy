@@ -591,10 +591,19 @@ textarea {
   gap: 12px;
 }
 
-.top-bar-tools {
+.top-bar-tools,
+.top-bar-end {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.icon-action-button--help {
+  background: var(--surface-color);
+}
+
+.icon-action-button--help:hover {
+  background: var(--surface-strong);
 }
 
 .top-bar-group {
@@ -785,7 +794,8 @@ textarea {
 .modal-root {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  /* Above the phone menu button (21) too. */
+  z-index: 25;
   display: grid;
   place-items: center;
   padding: 24px;
@@ -874,6 +884,77 @@ textarea {
 /* Top-left X that closes the modal; the card makes room for it. */
 .modal-card--closable {
   padding-top: 56px;
+}
+
+/* How It Works: keys on the left, what they do on the right. */
+.modal-card:has(.help-list) {
+  width: min(100%, 560px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+
+.help-list {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 18px;
+}
+
+.help-tip {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.help-tip dt {
+  display: grid;
+  gap: 4px;
+}
+
+.help-tip dd {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.help-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.help-keys kbd {
+  padding: 3px 7px;
+  color: var(--text-color);
+  background: var(--surface-color);
+  border: 2px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: 2px 2px 0 var(--shadow-color);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.help-when {
+  font-size: 0.74rem;
+  font-weight: 700;
+  opacity: 0.75;
+}
+
+.help-footer {
+  margin: 0;
+  padding-top: 14px;
+  border-top: 2px dashed color-mix(in srgb, var(--border-color) 35%, transparent);
+  font-size: 0.86rem;
+}
+
+@media (max-width: 600px) {
+  .help-tip {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
 }
 
 .modal-close {
@@ -1074,6 +1155,25 @@ textarea {
 .parenthetical > .formatted-mirror {
   left: 24%;
   width: 52%;
+}
+
+/* Highlight for text selected across lines, drawn over the text. */
+.selection-mirror {
+  color: transparent;
+}
+
+.selection-mirror mark {
+  color: transparent;
+  background: rgba(255, 122, 170, 0.35);
+}
+
+.app-shell.theme-boring .selection-mirror mark {
+  background: rgba(176, 141, 74, 0.35);
+}
+
+.character > .selection-mirror {
+  text-align: center;
+  white-space: pre;
 }
 
 .script-line textarea.is-formatted {
@@ -1506,6 +1606,10 @@ textarea {
   background: var(--button-restore-bg);
 }
 
+.mobile-menu-item--help .mobile-menu-item-icon {
+  background: var(--surface-strong);
+}
+
 .mobile-menu-script {
   display: flex;
   align-items: center;
@@ -1604,7 +1708,7 @@ textarea {
     display: contents;
   }
 
-  .theme-toggle {
+  .top-bar-end {
     position: relative;
     z-index: 8;
     grid-column: 2;
