@@ -69,7 +69,10 @@ const MODAL_COLORS = ["new", "download", "copy", "import", "restore"];
 // The How It Works list: keys to press, when (if it only applies sometimes),
 // and what happens.
 const HELP_TIPS = [
-  { keys: ["Enter"], text: "Start the next line, like any text editor. It's already set to what usually comes next." },
+  {
+    keys: ["Enter"],
+    text: "Start the next line, already set to what usually comes next. In the middle of a line, it splits the line in two.",
+  },
   {
     keys: ["Tab"],
     text: "Switch the line's type: character, dialogue, scene description, parenthetical or scene title.",
@@ -1300,6 +1303,42 @@ function App() {
     setActiveId(line.id);
   }
 
+  // Enter inside a line's text (or over a selection in it) splits the line:
+  // the text after the caret moves to a new line of the same type below, and
+  // the caret goes with it. A selection is replaced by the break.
+  function splitLine(line, boxStart, boxEnd) {
+    const text = cleanStoredText(line.type, line.text);
+    const start = toTextOffset(line, boxStart);
+    const end = toTextOffset(line, boxEnd);
+    const firstStyles = normalizeStyles(sliceStyles(line.styles, 0, start, 0));
+    const secondStyles = normalizeStyles(sliceStyles(line.styles, end, text.length, 0));
+    const newLine = { id: crypto.randomUUID(), type: line.type, text: text.slice(end) };
+    if (secondStyles.length) newLine.styles = secondStyles;
+    const caret = toBoxOffset(newLine, 0);
+    composingLineIdRef.current = newLine.id;
+    editorSelectionRef.current = { id: newLine.id, start: caret, end: caret };
+    setOpenLineTypeMenuId(null);
+    setLines((current) => {
+      const index = current.findIndex((candidate) => candidate.id === line.id);
+      if (index < 0) return current;
+      const next = [...current];
+      next[index] = { ...current[index], text: text.slice(0, start), styles: firstStyles.length ? firstStyles : undefined };
+      next.splice(index + 1, 0, newLine);
+      return next;
+    });
+    setActiveId(newLine.id);
+  }
+
+  // Whether Enter should split this line: there's text after the caret, or a
+  // selection to replace.
+  function shouldSplitOnEnter(event, line) {
+    const element = event.target;
+    const length = cleanStoredText(line.type, line.text).length;
+    const start = toTextOffset(line, element.selectionStart);
+    const end = toTextOffset(line, element.selectionEnd);
+    return length > 0 && (start !== end || end < length);
+  }
+
   function isCaretAtTextStart(event, line) {
     const element = event.target;
     return (
@@ -1864,12 +1903,14 @@ function App() {
         event.preventDefault();
         return;
       }
-      if (event.key === "Enter") {
-        event.preventDefault();
-        if (isCaretAtTextStart(event, line)) insertLineAbove(line);
-        else addLine(line.id);
-        return;
-      }
+    }
+
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (isCaretAtTextStart(event, line)) insertLineAbove(line);
+      else if (shouldSplitOnEnter(event, line)) splitLine(line, pos, end);
+      else addLine(line.id);
+      return;
     }
 
     handleKeyDown(event, line);
@@ -1935,6 +1976,11 @@ function App() {
       event.preventDefault();
       if (!event.shiftKey && isCaretAtTextStart(event, line)) {
         insertLineAbove(line);
+        return;
+      }
+      // Character lines keep Enter for filling in the name (below).
+      if (line.type !== "character" && shouldSplitOnEnter(event, line)) {
+        splitLine(line, event.target.selectionStart, event.target.selectionEnd);
         return;
       }
       // On a character line Enter takes the suggested name (or what was typed)
