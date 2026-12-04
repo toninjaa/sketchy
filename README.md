@@ -7,6 +7,7 @@ A screenplay editor that works like a text editor. **[Open Sketchy](https://toni
 - Standard screenplay formatting on real Letter-size pages
 - Download a PDF that matches the screen exactly
 - Suggests the next speaker's name: Enter takes it and moves you on, Tab changes the line type
+- Dual dialogue: two characters side by side, in the PDF and in Fountain copies too
 - Select across lines (drag, or Shift with a click or ↑↓) and delete it in one go
 - Drag lines (or a selection of them) to rearrange the script, or move them with ⌥↑↓
 - A How It Works guide behind the ? button

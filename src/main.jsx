@@ -5,6 +5,18 @@ import "./styles.css";
 
 // TODO: don't autofill anything besides character
 // TODO: something wonky with enter and delete? check new build first
+// Two characters talking at once, side by side. The line keeps both speeches
+// in `dual`: { left, right }, each { name, text, styles? }. Switched to
+// another type, the line keeps `dual` too, so switching back restores it.
+const DUAL = "dual-dialogue";
+// The boxes of a dual dialogue line, in the order Enter steps through them.
+const DUAL_FIELDS = ["leftName", "leftText", "rightName", "rightText"];
+const DUAL_PLACEHOLDERS = {
+  leftName: "FIRST CHARACTER",
+  leftText: "I said it first.",
+  rightName: "SECOND CHARACTER",
+  rightText: "No, I did.",
+};
 const TYPES = [
   {
     id: "character",
@@ -35,6 +47,12 @@ const TYPES = [
     label: "Scene Title",
     next: "scene-description",
     placeholder: "INT. COFFEE SHOP - NIGHT",
+  },
+  {
+    id: DUAL,
+    label: "Dual Dialogue",
+    next: "character",
+    placeholder: "",
   },
 ];
 
@@ -75,7 +93,12 @@ const HELP_TIPS = [
   },
   {
     keys: ["Tab"],
-    text: "Switch the line's type: character, dialogue, scene description, parenthetical or scene title.",
+    text: "Switch the line's type: character, dialogue, scene description, parenthetical, scene title or dual dialogue.",
+  },
+  {
+    keys: ["Enter"],
+    when: "in dual dialogue",
+    text: "Two characters talk at once, side by side. Enter goes from a name to their dialogue, then on to the second character.",
   },
   { keys: ["Enter"], when: "on a character line", text: "Fill in the suggested name and jump to their dialogue. If they already have dialogue, open a line for a parenthetical." },
   { keys: ["Enter"], when: "at the start of a line", text: "Push the line down and open a new one above it." },
@@ -133,6 +156,73 @@ function parseParentheticalInput(rawValue) {
   if (inner.startsWith("(")) inner = inner.slice(1);
   if (inner.endsWith(")")) inner = inner.slice(0, -1);
   return inner.replace(/[()]/g, "");
+}
+
+// Which column and which part of it a dual dialogue box holds.
+function dualField(field) {
+  return { side: field.startsWith("left") ? "left" : "right", part: field.endsWith("Name") ? "name" : "text" };
+}
+
+function dualSides(line) {
+  return {
+    left: { name: "", text: "", ...line.dual?.left },
+    right: { name: "", text: "", ...line.dual?.right },
+  };
+}
+
+function dualValue(line, field) {
+  const { side, part } = dualField(field);
+  return dualSides(line)[side][part];
+}
+
+// Focus key of one box in a dual dialogue line (other lines use their id).
+function dualKey(lineId, field) {
+  return `${lineId}::${field}`;
+}
+
+function isDualEmpty(line) {
+  const { left, right } = dualSides(line);
+  return ![left.name, left.text, right.name, right.text].some((value) => value.trim());
+}
+
+// One column's speech, shaped like a dialogue line for the formatting helpers.
+function dualSpeechLine(side) {
+  return { type: "dialogue", text: side.text, styles: side.styles };
+}
+
+// A line switched into or out of dual dialogue. Out of it, a character line
+// takes the first name and other types the first speech (whichever there is,
+// if only one). Into it, the line's text becomes the first name (from a
+// character line) or speech, unless it's already one of them, so Tab can
+// cycle all the way around without losing either column.
+function convertLineType(line, type) {
+  const { left, right } = dualSides(line);
+  if (type === DUAL) {
+    const text = cleanStoredText(line.type, line.text);
+    const known = [left.name, left.text].some((value) => value.trim().toUpperCase() === text.trim().toUpperCase());
+    let nextLeft = left;
+    if (text.trim() && !known) {
+      nextLeft =
+        line.type === "character"
+          ? { ...left, name: text.toUpperCase() }
+          : { ...left, text, styles: line.styles?.length ? line.styles : undefined };
+    }
+    return { ...line, type, text: "", styles: undefined, dual: { left: nextLeft, right } };
+  }
+  const fromName = type === "character" ? Boolean(left.name || !left.text) : !left.text && Boolean(left.name);
+  const raw = fromName ? left.name : left.text;
+  const text = cleanStoredText(type, raw);
+  const styles = !fromName && type !== "character" ? adjustStylesForEdit(left.styles, raw, text) : undefined;
+  return { ...line, type, text, styles: styles?.length ? styles : undefined };
+}
+
+// Fountain style: the first speech, a blank line, then the second speaker's
+// name marked with ^ and their speech.
+function dualPlainText(line) {
+  const { left, right } = dualSides(line);
+  const speech = (side, mark) =>
+    [side.name.trim() ? `${side.name.trim().toUpperCase()}${mark}` : "", side.text].filter(Boolean).join("\n");
+  return [speech(left, ""), speech(right, " ^")].filter(Boolean).join("\n\n");
 }
 
 function createBlankLines() {
@@ -200,6 +290,11 @@ function sheetText(line) {
 
 // Rough height used only until a line has been measured in the DOM.
 function estimateLineHeight(line) {
+  if (line.type === DUAL) {
+    const { left, right } = dualSides(line);
+    const rows = Math.max(1, ...[left.text, right.text].map((text) => Math.ceil(text.length / 28)));
+    return (rows + 1) * LINE_HEIGHT;
+  }
   const charsPerRow = line.type === "dialogue" ? 40 : line.type === "parenthetical" ? 31 : 60;
   const rows = Math.max(1, Math.ceil(sheetText(line).length / charsPerRow));
   return rows * LINE_HEIGHT;
@@ -294,11 +389,36 @@ function PrintScript({ title, author, pages }) {
           )}
           {pageLines.map(({ line, gapBefore }) => (
             <div className={sheetLineClass(line, gapBefore)} key={line.id}>
-              {sheetText(line) ? <FormattedLineText line={line} /> : " "}
+              {line.type === DUAL ? (
+                <DualDialogueSheet line={line} />
+              ) : sheetText(line) ? (
+                <FormattedLineText line={line} />
+              ) : (
+                " "
+              )}
             </div>
           ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+// Dual dialogue on a page: names side by side, then their speeches. The
+// editor lays out its boxes in the same grid (.dual-dialogue-grid).
+function DualDialogueSheet({ line }) {
+  const sides = dualSides(line);
+  return (
+    <div className="dual-dialogue-grid">
+      {DUAL_FIELDS.map((field) => {
+        const { side, part } = dualField(field);
+        const value = sides[side][part];
+        return (
+          <div className={`dual-cell dual-cell--${field}`} key={field}>
+            {!value ? " " : part === "name" ? value.toUpperCase() : <FormattedLineText line={dualSpeechLine(sides[side])} />}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -309,7 +429,7 @@ function LineMeasurer({ lines, measureRef }) {
     <div className="line-measurer" ref={measureRef} aria-hidden="true">
       {lines.map((line) => (
         <div className={sheetLineClass(line, false)} data-line-id={line.id} key={line.id}>
-          {sheetText(line) || " "}
+          {line.type === DUAL ? <DualDialogueSheet line={line} /> : sheetText(line) || " "}
         </div>
       ))}
     </div>
@@ -324,7 +444,9 @@ function escapeHtml(text) {
 // between elements, none inside a speech. Pastes cleanly and re-imports.
 function scriptToPlainText(scriptTitle, scriptAuthor, scriptLines) {
   const header = [scriptTitle.trim(), scriptAuthor.trim() ? `by ${scriptAuthor.trim()}` : ""].filter(Boolean);
-  const body = groupBlocks(scriptLines).map((block) => block.lines.map(displayText).join("\n"));
+  const body = groupBlocks(scriptLines).map((block) =>
+    block.lines.map((line) => (line.type === DUAL ? dualPlainText(line) : displayText(line))).join("\n"),
+  );
   return [header.join("\n"), ...body].filter(Boolean).join("\n\n");
 }
 
@@ -345,6 +467,17 @@ function scriptToHtml(scriptTitle, scriptAuthor, scriptLines) {
   groupBlocks(scriptLines).forEach((block) => {
     block.lines.forEach((line, lineIndex) => {
       const gap = lineIndex === 0 && parts.length > 0 ? "margin-top:12pt;" : "";
+      if (line.type === DUAL) {
+        const columns = Object.values(dualSides(line)).map(
+          (side) =>
+            `<td style="width:50%;vertical-align:top;padding:0 0.12in;">${paragraph(
+              escapeHtml(side.name.trim().toUpperCase()),
+              "text-align:center;",
+            )}${paragraph(formattedLineHtml(dualSpeechLine(side)), "")}</td>`,
+        );
+        parts.push(`<table style="width:100%;border-collapse:collapse;${gap}"><tr>${columns.join("")}</tr></table>`);
+        return;
+      }
       parts.push(paragraph(formattedLineHtml(line), `${typeStyle[line.type] ?? ""}${gap}`));
     });
   });
@@ -505,19 +638,26 @@ function scriptTextWidth(text) {
 // The most likely next speaker comes first: in a back-and-forth that's the
 // person who spoke before the last speaker. Then everyone else by how
 // recently they spoke, then names that only appear later in the script.
+// Who speaks in a line, in the order they speak: a character line's name, or
+// both names of a dual dialogue line.
+function speakerNames(line) {
+  const names =
+    line.type === "character" ? [line.text] : line.type === DUAL ? Object.values(dualSides(line)).map((side) => side.name) : [];
+  return names.map((name) => name.trim().toUpperCase()).filter(Boolean);
+}
+
 function rankCharacterNames(scriptLines, index) {
-  const nameOf = (line) => line.text.trim().toUpperCase();
   const recent = [];
   for (let i = index - 1; i >= 0; i -= 1) {
-    const line = scriptLines[i];
-    if (line.type !== "character" || !nameOf(line) || recent.includes(nameOf(line))) continue;
-    recent.push(nameOf(line));
+    for (const name of speakerNames(scriptLines[i]).reverse()) {
+      if (!recent.includes(name)) recent.push(name);
+    }
   }
   const later = [];
   for (let i = index + 1; i < scriptLines.length; i += 1) {
-    const line = scriptLines[i];
-    if (line.type !== "character" || !nameOf(line)) continue;
-    if (!recent.includes(nameOf(line)) && !later.includes(nameOf(line))) later.push(nameOf(line));
+    for (const name of speakerNames(scriptLines[i])) {
+      if (!recent.includes(name) && !later.includes(name)) later.push(name);
+    }
   }
   const [lastSpeaker, ...others] = recent;
   return { lastSpeaker, ranked: [...others, ...(lastSpeaker ? [lastSpeaker] : []), ...later] };
@@ -534,6 +674,17 @@ function suggestCharacterName(scriptLines, line) {
     (name) => name.startsWith(typed) && name !== typed && (typed || name !== lastSpeaker),
   );
   return match ?? null;
+}
+
+// The name to suggest for a name box in dual dialogue, or null. With nothing
+// typed, the first box skips whoever just spoke and the second skips the first.
+function suggestDualName(scriptLines, line, field) {
+  const index = scriptLines.findIndex((candidate) => candidate.id === line.id);
+  if (index < 0) return null;
+  const typed = dualValue(line, field).trim().toUpperCase();
+  const { lastSpeaker, ranked } = rankCharacterNames(scriptLines, index);
+  const avoid = field === "rightName" ? dualSides(line).left.name.trim().toUpperCase() : lastSpeaker;
+  return ranked.find((name) => name.startsWith(typed) && name !== typed && (typed || name !== avoid)) ?? null;
 }
 
 // Which visual row the caret is on in a wrapping textarea, and how many rows it has.
@@ -675,7 +826,40 @@ function parseScriptText(rawText) {
     .filter(Boolean);
 
   const parsed = [];
+  // A dual dialogue line still taking the second speaker's lines.
+  let collectingRight = null;
   for (const sourceLine of sourceLines) {
+    if (collectingRight && parsed.at(-1) === collectingRight) {
+      const right = collectingRight.dual.right;
+      const type = classifyLine(sourceLine, right.text ? "dialogue" : "character");
+      if (type === "dialogue" || type === "parenthetical") {
+        right.text = [right.text, sourceLine].filter(Boolean).join(" ");
+        continue;
+      }
+    }
+    collectingRight = null;
+
+    // Fountain marks the second of two speeches at once with "NAME ^".
+    const dualName = sourceLine.match(/^(.*?)\s*\^$/)?.[1].trim();
+    if (dualName) {
+      let start = parsed.length;
+      while (start > 0 && ["dialogue", "parenthetical"].includes(parsed[start - 1].type)) start -= 1;
+      const cue = parsed[start - 1];
+      if (cue?.type === "character") {
+        collectingRight = {
+          id: cue.id,
+          type: DUAL,
+          text: "",
+          dual: {
+            left: { name: cue.text.toUpperCase(), text: parsed.slice(start).map(displayText).join(" ") },
+            right: { name: dualName.toUpperCase(), text: "" },
+          },
+        };
+        parsed.splice(start - 1, parsed.length, collectingRight);
+        continue;
+      }
+    }
+
     const previousType = parsed.at(-1)?.type;
     const type = classifyLine(sourceLine, previousType);
     if (!type) continue;
@@ -815,6 +999,8 @@ function App() {
   // Lines being dragged to a new place: { ids, dropIndex }, where dropIndex is
   // the line index they'd land before (null while that would change nothing).
   const [lineDrag, setLineDrag] = useState(null);
+  // The focused box of a dual dialogue line, as dualKey() gives it, or null.
+  const [activeDualField, setActiveDualField] = useState(null);
   const inputRefs = useRef({});
   const editorSelectionRef = useRef(null);
   const composingLineIdRef = useRef(null);
@@ -1139,9 +1325,7 @@ function App() {
     setAuthor(snapshot.author);
     setLines(snapshot.lines);
     if (focusLine) {
-      composingLineIdRef.current = focusLine.id;
-      const caret = endCaret(focusLine.type, focusLine.text);
-      editorSelectionRef.current = { id: focusLine.id, start: caret, end: caret };
+      aimCaretAtEnd(focusLine);
       setActiveId(focusLine.id);
     }
     setHistoryState({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
@@ -1165,6 +1349,10 @@ function App() {
   // no selection it formats the word around the caret.
   function toggleFormat(type) {
     const line = lines.find((candidate) => candidate.id === activeId);
+    if (line?.type === DUAL) {
+      toggleDualFormat(line, type);
+      return;
+    }
     const element = line && inputRefs.current[line.id];
     if (!line || !element || line.type === "character" || document.activeElement !== element) return;
     const offset = line.type === "parenthetical" ? 1 : 0;
@@ -1185,6 +1373,35 @@ function App() {
       current.map((candidate) =>
         candidate.id === line.id ? { ...candidate, styles: styles.length ? styles : undefined } : candidate,
       ),
+    );
+  }
+
+  // Formatting in a dual dialogue line works on the focused speech box.
+  function toggleDualFormat(line, type) {
+    const element = document.activeElement;
+    const field = element?.dataset?.dualField;
+    if (!field?.endsWith("Text") || element.closest(".script-line")?.dataset.lineId !== line.id) return;
+    const { side } = dualField(field);
+    const sides = dualSides(line);
+    let start = element.selectionStart;
+    let end = element.selectionEnd;
+    if (start === end) {
+      const word = wordAt(sides[side].text, start);
+      if (!word) return;
+      [start, end] = word;
+    }
+    const styles = toggleStyleRange(sides[side].styles ?? [], type, start, end);
+    const key = dualKey(line.id, field);
+    historyRef.current.isolateNext = true;
+    composingLineIdRef.current = key;
+    editorSelectionRef.current = { id: key, start: element.selectionStart, end: element.selectionEnd };
+    setLines((current) =>
+      current.map((candidate) => {
+        if (candidate.id !== line.id) return candidate;
+        const currentSides = dualSides(candidate);
+        const nextSide = { ...currentSides[side], styles: styles.length ? styles : undefined };
+        return { ...candidate, dual: { ...candidate.dual, ...currentSides, [side]: nextSide } };
+      }),
     );
   }
 
@@ -1247,6 +1464,18 @@ function App() {
     return { full, suffix: full.slice(typed.length) };
   }, [activeLine, lines]);
 
+  // Ghost-text suggestion for the focused name box of a dual dialogue line.
+  const activeDualCompletion = useMemo(() => {
+    if (!activeDualField) return null;
+    const [lineId, field] = activeDualField.split("::");
+    const line = lines.find((candidate) => candidate.id === lineId);
+    if (!line || line.type !== DUAL || !field?.endsWith("Name")) return null;
+    const full = suggestDualName(lines, line, field);
+    if (!full) return null;
+    const typed = dualValue(line, field).trim().toUpperCase();
+    return { key: activeDualField, full, suffix: full.slice(typed.length) };
+  }, [activeDualField, lines]);
+
   useEffect(() => {
     const targetId = editorSelectionRef.current?.id ?? composingLineIdRef.current ?? activeId;
     const element = inputRefs.current[targetId];
@@ -1288,8 +1517,8 @@ function App() {
   // Enter at the very start of a line with text: a new, empty line of the same
   // type goes in above it, and the caret stays at the start of the text, like
   // a word processor.
-  function insertLineAbove(line) {
-    const blank = { id: crypto.randomUUID(), type: line.type, text: "" };
+  function insertLineAbove(line, type = line.type) {
+    const blank = { id: crypto.randomUUID(), type, text: "" };
     const caret = toBoxOffset(line, 0);
     composingLineIdRef.current = line.id;
     editorSelectionRef.current = { id: line.id, start: caret, end: caret };
@@ -1389,6 +1618,7 @@ function App() {
     return lines
       .slice(orderedRange.startIndex, orderedRange.endIndex + 1)
       .map((line) => {
+        if (line.type === DUAL) return dualPlainText(line);
         const [from, to] = selectedSpans.get(line.id);
         return cleanStoredText(line.type, line.text).slice(from, to);
       })
@@ -1437,6 +1667,10 @@ function App() {
     const [, to] = selectedSpans.get(last.id);
     const firstText = cleanStoredText(first.type, first.text);
     const lastText = cleanStoredText(last.type, last.text);
+    if (first.type === DUAL || last.type === DUAL) {
+      replaceRangeKeepingDual(first, from, last, to, insert);
+      return;
+    }
     const text = cleanStoredText(first.type, firstText.slice(0, from) + insert + lastText.slice(to));
     const styles = normalizeStyles([
       ...sliceStyles(first.styles, 0, from, 0),
@@ -1456,6 +1690,60 @@ function App() {
     setActiveId(first.id);
   }
 
+  // A dual dialogue line at either end of a selection stays whole (its boxes
+  // can't join onto another line); the lines between go, and the other end
+  // keeps its unselected text, taking what was typed.
+  function replaceRangeKeepingDual(first, from, last, to, insert) {
+    const { startIndex, endIndex } = orderedRange;
+    const kept = [];
+    let caret = null;
+    if (first.type === DUAL) {
+      kept.push(first);
+    } else {
+      const firstText = cleanStoredText(first.type, first.text);
+      const styles = normalizeStyles(sliceStyles(first.styles, 0, from, 0));
+      const text = cleanStoredText(first.type, firstText.slice(0, from) + insert);
+      kept.push({ ...first, text, styles: styles.length ? styles : undefined });
+      caret = { line: first, offset: from + insert.length };
+    }
+    if (last.type === DUAL) {
+      kept.push(last);
+    } else {
+      const lastText = cleanStoredText(last.type, last.text);
+      const added = caret ? "" : insert;
+      const styles = normalizeStyles(sliceStyles(last.styles, to, lastText.length, added.length));
+      kept.push({ ...last, text: cleanStoredText(last.type, added + lastText.slice(to)), styles: styles.length ? styles : undefined });
+      caret ??= { line: last, offset: added.length };
+    }
+    if (caret) {
+      const position = toBoxOffset(caret.line, caret.offset);
+      composingLineIdRef.current = caret.line.id;
+      editorSelectionRef.current = { id: caret.line.id, start: position, end: position };
+    } else {
+      aimCaretAtEnd(first);
+    }
+    historyRef.current.isolateNext = true;
+    setLineRange(null);
+    setOpenLineTypeMenuId(null);
+    setLines((current) => [...current.slice(0, startIndex), ...kept, ...current.slice(endIndex + 1)]);
+    setActiveId((caret?.line ?? first).id);
+  }
+
+  // Sets where the caret goes once a line renders: the end of its text, or
+  // the end of the second speech in a dual dialogue line.
+  function aimCaretAtEnd(target) {
+    if (target.type === DUAL) {
+      const key = dualKey(target.id, "rightText");
+      const position = dualValue(target, "rightText").length;
+      composingLineIdRef.current = key;
+      editorSelectionRef.current = { id: key, start: position, end: position };
+      return;
+    }
+    const caret = endCaret(target.type, target.text);
+    composingLineIdRef.current = target.id;
+    editorSelectionRef.current = { id: target.id, start: caret, end: caret };
+  }
+
   // The X with a selection across lines deletes every line it touches.
   function deleteSelectedLines() {
     const { startIndex, endIndex } = orderedRange;
@@ -1463,18 +1751,14 @@ function App() {
     setOpenLineTypeMenuId(null);
     const remaining = [...lines.slice(0, startIndex), ...lines.slice(endIndex + 1)];
     if (!remaining.length) {
-      const blank = { ...lines[startIndex], text: "", styles: undefined };
-      const caret = endCaret(blank.type, "");
-      composingLineIdRef.current = blank.id;
-      editorSelectionRef.current = { id: blank.id, start: caret, end: caret };
+      const blank = { ...lines[startIndex], text: "", styles: undefined, dual: undefined };
+      aimCaretAtEnd(blank);
       setLines([blank]);
       setActiveId(blank.id);
       return;
     }
     const target = remaining[Math.max(0, startIndex - 1)];
-    const caret = endCaret(target.type, target.text);
-    composingLineIdRef.current = target.id;
-    editorSelectionRef.current = { id: target.id, start: caret, end: caret };
+    aimCaretAtEnd(target);
     setLines(remaining);
     setActiveId(target.id);
   }
@@ -1485,7 +1769,7 @@ function App() {
     for (const element of document.querySelectorAll(".page-stack .script-line[data-line-id]")) {
       const field = element.querySelector("textarea, .line-input");
       if (!field) continue;
-      const rect = field.getBoundingClientRect();
+      const rect = (element.querySelector(".dual-dialogue-grid") ?? field).getBoundingClientRect();
       const distance = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
       if (!nearest || distance < nearest.distance) nearest = { id: element.dataset.lineId, field, distance };
       if (distance === 0) break;
@@ -1505,6 +1789,11 @@ function App() {
     }
     const line = lines.find((candidate) => candidate.id === lineElement.dataset.lineId);
     if (!line) return;
+    // Inside dual dialogue the browser selects within the box as usual.
+    if (line.type === DUAL && !event.shiftKey) {
+      setLineRange(null);
+      return;
+    }
     const pointOffset = toTextOffset(line, boxOffsetAtPoint(field, event.clientX, event.clientY));
 
     if (event.shiftKey) {
@@ -1673,6 +1962,7 @@ function App() {
 
     const focused = document.activeElement;
     const focusedId = focused?.closest?.(".page-stack .script-line[data-line-id]")?.dataset.lineId;
+    const focusedKey = focused?.dataset?.focusKey ?? focusedId;
     const selection = focusedId ? [focused.selectionStart, focused.selectionEnd] : null;
     const range = lineRange;
     composingLineIdRef.current = null;
@@ -1684,7 +1974,7 @@ function App() {
     // Moving a text box can drop its focus; put it back once it's in place.
     requestAnimationFrame(() => {
       setLineRange(range);
-      const element = focusedId && inputRefs.current[focusedId];
+      const element = focusedKey && inputRefs.current[focusedKey];
       if (!element) return;
       if (document.activeElement !== element) element.focus({ preventScroll: true });
       element.setSelectionRange(selection[0], selection[1]);
@@ -1779,16 +2069,13 @@ function App() {
     if (index < 0) return;
     setOpenLineTypeMenuId(null);
     if (lines.length === 1) {
-      const caret = endCaret(line.type, "");
-      composingLineIdRef.current = line.id;
-      editorSelectionRef.current = { id: line.id, start: caret, end: caret };
-      setLines([{ ...line, text: "", styles: undefined }]);
+      const blank = { ...line, text: "", styles: undefined, dual: undefined };
+      aimCaretAtEnd(blank);
+      setLines([blank]);
       return;
     }
     const target = lines[index > 0 ? index - 1 : 1];
-    const caret = endCaret(target.type, target.text);
-    composingLineIdRef.current = target.id;
-    editorSelectionRef.current = { id: target.id, start: caret, end: caret };
+    aimCaretAtEnd(target);
     setLines((current) => current.filter((candidate) => candidate.id !== line.id));
     setActiveId(target.id);
   }
@@ -1805,6 +2092,17 @@ function App() {
     if (index < 0) return;
 
     const previous = lines[index - 1];
+    // Text can't join onto dual dialogue: an empty line goes away, and either
+    // way the caret moves up to the end of the second speech.
+    if (previous.type === DUAL) {
+      setOpenLineTypeMenuId(null);
+      aimCaretAtEnd(previous);
+      if (!cleanStoredText(line.type, line.text)) {
+        setLines((current) => current.filter((candidate) => candidate.id !== line.id));
+      }
+      setActiveId(previous.id);
+      return;
+    }
     const previousText = cleanStoredText(previous.type, previous.text);
     const caret = (previous.type === "parenthetical" ? 1 : 0) + previousText.length;
     const mergedText = cleanStoredText(previous.type, previousText + cleanStoredText(line.type, line.text));
@@ -1833,11 +2131,139 @@ function App() {
 
   function cycleType(line) {
     const index = TYPES.findIndex((type) => type.id === line.type);
-    const nextType = TYPES[(index + 1) % TYPES.length].id;
-    composingLineIdRef.current = line.id;
-    const caret = endCaret(nextType, line.text);
-    editorSelectionRef.current = { id: line.id, start: caret, end: caret };
-    updateLine(line.id, { type: nextType });
+    changeLineType(line, TYPES[(index + 1) % TYPES.length].id);
+  }
+
+  // Changes a line's type, from Tab or the line type menu, keeping the caret
+  // at the end of its text.
+  function changeLineType(line, type) {
+    setOpenLineTypeMenuId(null);
+    setActiveId(line.id);
+    if (type !== DUAL && line.type !== DUAL) {
+      composingLineIdRef.current = line.id;
+      const caret = endCaret(type, line.text);
+      editorSelectionRef.current = { id: line.id, start: caret, end: caret };
+      updateLine(line.id, { type });
+      return;
+    }
+    if (type === line.type) return;
+    const converted = convertLineType(line, type);
+    if (type === DUAL) {
+      // The first empty box, to carry on writing.
+      const field = DUAL_FIELDS.find((candidate) => !dualValue(converted, candidate)) ?? "rightText";
+      const key = dualKey(line.id, field);
+      const position = dualValue(converted, field).length;
+      composingLineIdRef.current = key;
+      editorSelectionRef.current = { id: key, start: position, end: position };
+    } else {
+      aimCaretAtEnd(converted);
+    }
+    historyRef.current.isolateNext = true;
+    setLines((current) => current.map((candidate) => (candidate.id === line.id ? convertLineType(candidate, type) : candidate)));
+  }
+
+  // Puts the caret in one box of a dual dialogue line, at `caret` or the end.
+  function focusDualField(line, field, caret = "end") {
+    const key = dualKey(line.id, field);
+    const position = caret === "end" ? dualValue(line, field).length : caret;
+    composingLineIdRef.current = key;
+    editorSelectionRef.current = { id: key, start: position, end: position };
+    setOpenLineTypeMenuId(null);
+    setActiveId(line.id);
+    const element = inputRefs.current[key];
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    element.setSelectionRange(position, position);
+  }
+
+  function handleDualFocus(line, field) {
+    const key = dualKey(line.id, field);
+    if (composingLineIdRef.current !== key) editorSelectionRef.current = null;
+    setActiveId(line.id);
+    composingLineIdRef.current = key;
+    setActiveDualField(key);
+  }
+
+  function handleDualBlur(event, key) {
+    handleLineBlur(event, key);
+    setActiveDualField((current) => (current === key ? null : current));
+  }
+
+  function setDualValue(lineId, field, value) {
+    const { side, part } = dualField(field);
+    setLines((current) =>
+      current.map((candidate) => {
+        if (candidate.id !== lineId) return candidate;
+        const sides = dualSides(candidate);
+        const nextSide = { ...sides[side], [part]: part === "name" ? value.toUpperCase() : value };
+        if (part === "text") {
+          const styles = adjustStylesForEdit(sides[side].styles, sides[side].text, value);
+          nextSide.styles = styles?.length ? styles : undefined;
+        }
+        return { ...candidate, dual: { ...candidate.dual, ...sides, [side]: nextSide } };
+      }),
+    );
+  }
+
+  function handleDualChange(event, line, field) {
+    captureEditorSelection(dualKey(line.id, field), event.target);
+    setDualValue(line.id, field, event.target.value);
+  }
+
+  // Keys in a dual dialogue box. Enter steps name, speech, second name,
+  // second speech, then starts a new line; Up/Down and Backspace move between
+  // the boxes and on to the lines around; Tab changes the type as usual.
+  function handleDualKeyDown(event, line, field) {
+    if (moveLinesByKey(event, line)) return;
+    if (orderedRange && handleRangeKeyDown(event)) return;
+    const element = event.target;
+    const collapsed = element.selectionStart === element.selectionEnd;
+    const atStart = collapsed && element.selectionStart === 0;
+    const index = DUAL_FIELDS.indexOf(field);
+    const { part } = dualField(field);
+
+    if (event.key === "Tab") {
+      event.preventDefault();
+      cycleType(line);
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (field === "leftName" && atStart && !isDualEmpty(line)) {
+        insertLineAbove(line, "character");
+        return;
+      }
+      const key = dualKey(line.id, field);
+      if (part === "name" && !event.shiftKey && activeDualCompletion?.key === key) {
+        setDualValue(line.id, field, activeDualCompletion.full);
+      }
+      if (field === "rightText") addLine(line.id);
+      else focusDualField(line, DUAL_FIELDS[index + 1]);
+      return;
+    }
+    if (event.key === "Backspace" && atStart) {
+      if (index > 0) {
+        event.preventDefault();
+        focusDualField(line, DUAL_FIELDS[index - 1]);
+      } else if (isDualEmpty(line)) {
+        event.preventDefault();
+        deleteLine(line);
+      }
+      return;
+    }
+    const isUp = event.key === "ArrowUp";
+    if ((isUp || event.key === "ArrowDown") && collapsed && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      const { row, rows } = caretRowInfo(element);
+      if (isUp ? row > 0 : row < rows - 1) return;
+      event.preventDefault();
+      const { side } = dualField(field);
+      if (part === "name" && !isUp) focusDualField(line, `${side}Text`, 0);
+      else if (part === "text" && isUp) focusDualField(line, `${side}Name`);
+      else {
+        const target = lines[lines.findIndex((candidate) => candidate.id === line.id) + (isUp ? -1 : 1)];
+        if (target) enterLine(target, !isUp);
+      }
+    }
   }
 
   function focusNextScriptInput() {
@@ -1932,14 +2358,25 @@ function App() {
     if (!target) return false;
 
     event.preventDefault();
+    enterLine(target, !isUp);
+    return true;
+  }
+
+  // Moves the caret into a line from the one above (to its start) or below
+  // (to its end). Dual dialogue is entered at the first name from above and
+  // the end of the first speech from below.
+  function enterLine(target, fromAbove) {
+    if (target.type === DUAL) {
+      focusDualField(target, fromAbove ? "leftName" : "leftText", fromAbove ? 0 : "end");
+      return;
+    }
     const targetText = sheetText(target);
     const wrapped = target.type === "parenthetical" ? 1 : 0;
-    const caret = isUp ? targetText.length - wrapped : wrapped;
+    const caret = fromAbove ? wrapped : targetText.length - wrapped;
     composingLineIdRef.current = target.id;
     editorSelectionRef.current = { id: target.id, start: caret, end: caret };
     setOpenLineTypeMenuId(null);
     setActiveId(target.id);
-    return true;
   }
 
   // Fills in the character name and moves to that character's dialogue: the
@@ -2080,6 +2517,72 @@ function App() {
   const modalStyle = {
     background: `var(--button-${MODAL_COLORS[((modalColorIndex % MODAL_COLORS.length) + MODAL_COLORS.length) % MODAL_COLORS.length]}-bg)`,
   };
+
+  // One box of a dual dialogue line: a name (with the same ghost suggestion
+  // as character lines) or a speech (with formatting drawn underneath).
+  function renderDualField(line, field) {
+    const key = dualKey(line.id, field);
+    const { side, part } = dualField(field);
+    const sides = dualSides(line);
+    const props = {
+      value: sides[side][part],
+      "data-focus-key": key,
+      "data-dual-field": field,
+      onFocus: () => handleDualFocus(line, field),
+      onBlur: (event) => handleDualBlur(event, key),
+      onChange: (event) => handleDualChange(event, line, field),
+      onKeyDown: (event) => handleDualKeyDown(event, line, field),
+      "aria-label": `${side === "left" ? "First" : "Second"} character's ${part === "name" ? "name" : "dialogue"}`,
+    };
+    if (part === "name") {
+      const completion = activeDualCompletion?.key === key ? activeDualCompletion : null;
+      const typedWidth = completion ? scriptTextWidth(props.value) : 0;
+      const suffixWidth = completion ? scriptTextWidth(completion.suffix) : 0;
+      return (
+        <div className={`dual-cell dual-cell--${field}`} key={field}>
+          <input
+            {...props}
+            ref={(element) => {
+              assignInputRef(key, element);
+              // Moving into the line from elsewhere lands in the first name.
+              if (field === "leftName") assignInputRef(line.id, element);
+            }}
+            className="line-input"
+            type="text"
+            placeholder={completion ? "" : DUAL_PLACEHOLDERS[field]}
+            style={completion ? { paddingRight: `${suffixWidth}px` } : undefined}
+            autoComplete="off"
+          />
+          {completion && (
+            <span
+              className="inline-completion-suffix"
+              style={{ left: `calc(50% + ${(typedWidth - suffixWidth) / 2}px)` }}
+              aria-hidden="true"
+            >
+              {completion.suffix}
+            </span>
+          )}
+        </div>
+      );
+    }
+    const formatted = sides[side].styles?.length;
+    return (
+      <div className={`dual-cell dual-cell--${field}`} key={field}>
+        {formatted ? (
+          <div className="formatted-mirror" aria-hidden="true">
+            <FormattedLineText line={dualSpeechLine(sides[side])} />
+          </div>
+        ) : null}
+        <textarea
+          {...props}
+          ref={(element) => assignInputRef(key, element, true)}
+          className={formatted ? "is-formatted" : undefined}
+          placeholder={DUAL_PLACEHOLDERS[field]}
+          rows={1}
+        />
+      </div>
+    );
+  }
 
   function renderModal(labelId, children, { closeButton = false } = {}) {
     return (
@@ -2459,6 +2962,7 @@ function App() {
                       line.type,
                       gapBefore && "has-gap",
                       line.id === activeId && "is-active",
+                      line.type === DUAL && selectedSpans.has(line.id) && "is-in-range",
                       lineDrag?.ids.includes(line.id) && "is-being-moved",
                       lineDrag && lineDrag.dropIndex === lines.indexOf(line) && "is-drop-before",
                       lineDrag && lineDrag.dropIndex === lines.length && line === lines[lines.length - 1] && "is-drop-after",
@@ -2523,15 +3027,7 @@ function App() {
                                 onMouseDown={(event) => event.preventDefault()}
                                 onClick={(event) => {
                                   event.preventDefault();
-                                  setOpenLineTypeMenuId(null);
-                                  setActiveId(line.id);
-                                  composingLineIdRef.current = line.id;
-                                  editorSelectionRef.current = {
-                                    id: line.id,
-                                    start: endCaret(type.id, line.text),
-                                    end: endCaret(type.id, line.text),
-                                  };
-                                  updateLine(line.id, { type: type.id });
+                                  changeLineType(line, type.id);
                                 }}
                                 role="menuitem"
                               >
@@ -2543,7 +3039,7 @@ function App() {
                       </div>
                     )}
 
-                    {line.styles?.length && line.type !== "character" ? (
+                    {line.styles?.length && line.type !== "character" && line.type !== DUAL ? (
                       // Bold/italic/strike can't show inside a textarea, so the styled
                       // text is drawn underneath it. Courier keeps every style the same
                       // width, so the two line up exactly.
@@ -2553,6 +3049,7 @@ function App() {
                     ) : null}
 
                     {selectedSpans.has(line.id) &&
+                      line.type !== DUAL &&
                       (() => {
                         // Highlight for the part of this line inside a selection across lines.
                         const [from, to] = selectedSpans.get(line.id).map((offset) => toBoxOffset(line, offset));
@@ -2566,7 +3063,11 @@ function App() {
                         );
                       })()}
 
-                    {line.type === "parenthetical" ? (
+                    {line.type === DUAL ? (
+                      <div className="dual-dialogue-grid">
+                        {DUAL_FIELDS.map((field) => renderDualField(line, field))}
+                      </div>
+                    ) : line.type === "parenthetical" ? (
                       <textarea
                         ref={(element) => assignInputRef(line.id, element, true)}
                         className={line.styles?.length ? "is-formatted" : undefined}

@@ -1121,6 +1121,57 @@ textarea {
   margin-inline: auto;
 }
 
+/* Dual dialogue: two columns in one line, names on the first row and their
+   speeches under them. The page, the PDF and the editor all use this grid,
+   so measured heights match what's on screen. */
+.dual-dialogue-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 24px;
+}
+
+.dual-cell {
+  position: relative;
+  min-width: 0;
+}
+
+.dual-cell--leftName {
+  grid-area: 1 / 1;
+}
+
+.dual-cell--rightName {
+  grid-area: 1 / 2;
+}
+
+.dual-cell--leftText {
+  grid-area: 2 / 1;
+}
+
+.dual-cell--rightText {
+  grid-area: 2 / 2;
+}
+
+.dual-cell--leftName,
+.dual-cell--rightName,
+.dual-cell .line-input {
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.sheet-line .dual-cell--leftName,
+.sheet-line .dual-cell--rightName {
+  overflow: hidden;
+  white-space: pre;
+}
+
+.script-line.is-in-range .dual-dialogue-grid {
+  background: rgba(255, 122, 170, 0.35);
+}
+
+.app-shell.theme-boring .script-line.is-in-range .dual-dialogue-grid {
+  background: rgba(176, 141, 74, 0.35);
+}
+
 /* Inline formatting, on screen and in the PDF. */
 .fmt-bold {
   font-weight: 700;
