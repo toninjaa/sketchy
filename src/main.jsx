@@ -96,11 +96,6 @@ const HELP_TIPS = [
     text: "Cycle through text type: character, dialogue, scene description, parenthetical, scene title or dual dialogue.",
   },
   {
-    keys: ["Shift", "↑ ↓"],
-    when: "or drag across lines",
-    text: "Select text in several lines. Delete removes it; the X beside the line removes those whole lines.",
-  },
-  {
     keys: ["⌥↑", "⌥↓"],
     when: "or drag the ⋮⋮ handle",
     text: "Move a line, or the selected lines, to a new place in the script.",
