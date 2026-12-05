@@ -89,21 +89,12 @@ const MODAL_COLORS = ["new", "download", "copy", "import", "restore"];
 const HELP_TIPS = [
   {
     keys: ["Enter"],
-    text: "Start the next line, already set to what usually comes next. In the middle of a line, it splits the line in two.",
+    text: "Start a new line. Autocomplete a character name and jump to the dialogue.",
   },
   {
     keys: ["Tab"],
-    text: "Switch the line's type: character, dialogue, scene description, parenthetical, scene title or dual dialogue.",
+    text: "Cycle through text type: character, dialogue, scene description, parenthetical, scene title or dual dialogue.",
   },
-  {
-    keys: ["Enter"],
-    when: "in dual dialogue",
-    text: "Two characters talk at once, side by side. Enter goes from a name to their dialogue, then on to the second character.",
-  },
-  { keys: ["Enter"], when: "on a character line", text: "Fill in the suggested name and jump to their dialogue. If they already have dialogue, open a line for a parenthetical." },
-  { keys: ["Enter"], when: "at the start of a line", text: "Push the line down and open a new one above it." },
-  { keys: ["Backspace"], when: "at the start of a line", text: "Join it onto the line above." },
-  { keys: ["↑", "↓"], text: "Move between lines." },
   {
     keys: ["Shift", "↑ ↓"],
     when: "or drag across lines",
